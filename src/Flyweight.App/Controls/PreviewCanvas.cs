@@ -109,9 +109,55 @@ public sealed class PreviewCanvas : Control
         {
             float w = ClientSize.Width, h = ClientSize.Height;
             float a = (float)Canvas.Aspect(_session?.Project.Shape ?? CanvasShape.Landscape);
-            float cw = Math.Min(w, h * a), ch = cw / a;
+            float cw = Math.Min(w, h * a) * (float)_viewScale, ch = cw / a;
             return new RectangleF((w - cw) / 2, (h - ch) / 2, cw, ch);
         }
+    }
+
+    double _viewScale = 1;
+    public const double MinViewScale = 0.4;
+
+    /// <summary>
+    /// Preview zoom: 1 = the frame fills the panel; below 1 it's shown smaller with room around it, so an overlay
+    /// bigger than the frame can still be grabbed by its corners and edges (owner, 2026-11-28). View only: the
+    /// project and export are unaffected. Ctrl+wheel over the preview, or the zoom button under it.
+    /// </summary>
+    public double ViewScale
+    {
+        get => _viewScale;
+        set
+        {
+            var v = Math.Clamp(value, MinViewScale, 1);
+            if (Math.Abs(v - _viewScale) < 0.001) return;
+            _viewScale = v;
+            ViewScaleChanged?.Invoke(this, EventArgs.Empty);
+            Invalidate();
+        }
+    }
+
+    public event EventHandler? ViewScaleChanged;
+
+    // A small magnifier in the panel's top-right corner toggles the zoom (it lived under the preview at first, but
+    // there it pushed the timecode off at normal window sizes).
+    static readonly Font ZoomGlyphFont = new("Segoe MDL2 Assets", 11f);
+    const string ZoomOutGlyph = "\uE71F", ZoomInGlyph = "\uE8A3";
+    readonly ToolTip _zoomTip = new();
+    bool _zoomHover;
+
+    Rectangle ZoomButtonRect
+    {
+        get { int s = LogicalToDeviceUnits(30), m = LogicalToDeviceUnits(6); return new Rectangle(ClientSize.Width - s - m, m, s, s); }
+    }
+
+    void DrawZoomButton(Graphics g)
+    {
+        var r = ZoomButtonRect;
+        var mode = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        Theme.FillRounded(g, Color.FromArgb(_zoomHover ? 230 : 170, 30, 30, 36), r, 6);
+        g.SmoothingMode = mode;
+        TextRenderer.DrawText(g, _viewScale < 1 ? ZoomInGlyph : ZoomOutGlyph, ZoomGlyphFont, r, Color.White,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
     }
 
     PointF ToNorm(Point p)
@@ -202,7 +248,17 @@ public sealed class PreviewCanvas : Control
         if (_creating is not null) AnnotationRenderer.Draw(g, _creating, canvas);
         g.ResetClip();
 
+        if (_viewScale < 1)
+        {
+            // Zoomed out: mark the frame's edge, and show where overlays hang off it (with the selected one's
+            // grips), so they can be resized from outside the frame.
+            using (var edge = new Pen(Color.FromArgb(90, 255, 255, 255), 1)) g.DrawRectangle(edge, canvas.X - 1, canvas.Y - 1, canvas.Width + 1, canvas.Height + 1);
+            _engine.Overlays.DrawOutlines(g, canvas, _session.Project, _engine.Position, SelectedOverlayId);
+        }
+
         if (Selected() is { } sel && IsVisibleNow(sel)) DrawSelection(g, sel, canvas);
+
+        DrawZoomButton(g);
 
         if (_notice is { } notice)
         {
@@ -615,6 +671,11 @@ public sealed class PreviewCanvas : Control
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         base.OnMouseWheel(e);
+        if ((ModifierKeys & Keys.Control) != 0 && _drag == DragMode.None)
+        {
+            ViewScale = _viewScale * (e.Delta > 0 ? 1.15 : 1 / 1.15); // Ctrl+wheel: zoom the preview view
+            return;
+        }
         if (_session is null || _drag != DragMode.None || OverlayAt(e.Location) is not { } ov) return;
         if (ov.Id != SelectedOverlayId) OverlayClicked?.Invoke(ov.Id);
         _engine.Pause();
@@ -736,6 +797,11 @@ public sealed class PreviewCanvas : Control
     {
         base.OnMouseDown(e);
         Focus();
+        if (e.Button == MouseButtons.Left && ZoomButtonRect.Contains(e.Location))
+        {
+            ViewScale = _viewScale < 1 ? 1 : 0.6;
+            return;
+        }
         if (e.Button != MouseButtons.Left || _session is null) return;
         CommitTextEdit();
         _engine.Pause();
@@ -828,6 +894,16 @@ public sealed class PreviewCanvas : Control
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
+        bool overZoom = ZoomButtonRect.Contains(e.Location);
+        if (overZoom != _zoomHover)
+        {
+            _zoomHover = overZoom;
+            _zoomTip.SetToolTip(this, overZoom
+                ? (_viewScale < 1 ? $"Preview at {_viewScale:P0}: click to fit the frame to the panel (Ctrl+scroll to adjust)"
+                                  : "Zoom the preview out, with room to reach overlays that hang off the frame (Ctrl+scroll to adjust)")
+                : null);
+            Invalidate(ZoomButtonRect);
+        }
         base.OnMouseMove(e);
         if (_session is null) return;
         var norm = ToNorm(e.Location);
