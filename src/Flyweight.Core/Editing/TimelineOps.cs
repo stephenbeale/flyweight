@@ -1268,6 +1268,25 @@ public static class TimelineOps
         a.LinkId is not { } link ? new List<Annotation> { a }
         : [.. p.Annotations.Where(x => x.LinkId == link).OrderBy(x => ClipIndex(p, x.ClipId)).ThenBy(x => x.Start)];
 
+    /// <summary>
+    /// Arrow-key nudge: move an annotation by whole pixels of the 1080p output (1920×1080, or 1080×1920 when vertical),
+    /// kept on the canvas the same way a mouse drag is, and copied to the rest of its run across cuts.
+    /// </summary>
+    public static void NudgeAnnotation(Project p, Guid annotationId, int dxPixels, int dyPixels)
+    {
+        if (p.FindAnnotation(annotationId) is not { } a) return;
+        var (w, h) = Canvas.Orient(p.Shape, 1920, 1080);
+        float dx = dxPixels / (float)w, dy = dyPixels / (float)h;
+        // Text is placed by its anchor (X1, Y1) only; arrows and boxes by both points.
+        bool text = a.Kind == AnnotationKind.Text;
+        float minX = Math.Min(a.X1, text ? a.X1 : a.X2), maxX = Math.Max(a.X1, text ? a.X1 : a.X2);
+        float minY = Math.Min(a.Y1, text ? a.Y1 : a.Y2), maxY = Math.Max(a.Y1, text ? a.Y1 : a.Y2);
+        dx = Math.Clamp(dx, -minX, 1 - maxX);
+        dy = Math.Clamp(dy, -minY, 1 - maxY);
+        a.X1 += dx; a.Y1 += dy; a.X2 += dx; a.Y2 += dy;
+        SyncLinked(p, annotationId);
+    }
+
     /// <summary>Copy look and position from one piece to the rest of its run (not times or clip).</summary>
     public static void SyncLinked(Project p, Guid annotationId)
     {
