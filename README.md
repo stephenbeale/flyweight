@@ -8,6 +8,8 @@ A simple, lightweight video editor for Windows, made for YouTube videos. Cut you
 on them, put a webcam or a second video on top, add music, and export a YouTube-ready MP4, without the lag and
 crashes of heavyweight editors.
 
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support%20Flyweight-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/stephenbeale)
+
 ## Download
 
 **[Download Flyweight for Windows](https://github.com/stephenbeale/flyweight/releases/latest/download/Flyweight-Setup.exe)**
@@ -56,6 +58,8 @@ Something confusing, slow or broken? [Open an issue](https://github.com/stephenb
 ## Support
 
 Flyweight is free. If it saves you time, you can [buy Steve a coffee ☕](https://buymeacoffee.com/stephenbeale).
+
+<a href="https://buymeacoffee.com/stephenbeale"><img src="https://img.buymeacoffee.com/button-api/?text=Buy%20me%20a%20coffee&emoji=&slug=stephenbeale&button_colour=FFDD00&font_colour=000000&font_family=Cookie&outline_colour=000000&coffee_colour=ffffff" alt="Buy me a coffee" height="48"></a>
 
 ## Licence
 
