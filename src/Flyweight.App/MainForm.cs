@@ -1441,7 +1441,7 @@ public sealed class MainForm : Form
         _engine.Pause();
         _preview.CommitTextEdit();
         if (_session.Project.Timeline.Count == 0) { MessageBox.Show(this, "Add some clips to the timeline first.", "Export"); return; }
-        // Default: next to the largest video (the main footage), named after the project.
+        // Default: the project's folder (unsaved: next to the main footage), named after the project.
         var suggested = FrameExport.DefaultVideoPath(_session.Project, _session.FilePath);
         using var dlg = new ExportForm(_session.Project, suggested, details =>
         {
