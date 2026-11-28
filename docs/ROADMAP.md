@@ -1,6 +1,51 @@
 # Roadmap & status
 
-_Last updated: 2026-11-27 (PRs #20-#23 merged; session close)_
+_Last updated: 2026-11-28 (PR #25 merged, 0.4.0-preview released; session close)_
+
+### 2026-11-28 session close: PR #25 merged (277f1a9), v0.4.0-preview released, #27 and #28 open
+`main` is at 277f1a9. #27 and #28 are open for the owner to merge (verified to merge together without conflicts).
+- **#25 "Polish timeline navigation, clip thumbnails and import" (merged):** thicker clip outlines; scrubbing
+  auto-scrolls within 40 px of either timeline edge (works maximised) and so do clip/trim/marker/overlay/audio/annotation
+  drags; the playhead line is grabbable anywhere below the ruler (clip trim handles win); Ctrl+Left/Right and
+  PageUp/PageDown jump 10 s; Ctrl+wheel timeline zoom anchors on the playhead. Main-track clips show one thumbnail of
+  their own first frame (`MediaLibrary.FrameThumbnailAsync` from the all-intra proxy, cached in the proxy dir `frames\`).
+  Speed/mute/volume icon badges on clips (Segoe MDL2 glyphs) and a clip hover tooltip. Properties follows the playhead
+  when one clip is selected (only when the playhead crosses into another clip: not gaps, not mid-drag). Split refused
+  within `MinClipLength` (100 ms) now explains why; owner chose to KEEP the 100 ms floor. Importing into a project that
+  already has clips goes to Media only (an empty project still fills the timeline). The export-done dialog has one
+  "Show file and open YouTube Studio" button. New projects get their own folder `<Name>\<Name>.flyweight` with
+  `Thumbnails\` and `Freeze frames\` (Core `ProjectFolders` + tests); YouTube thumbnails and freeze frames save there
+  (D46). Import is a split button with "Find free sound effects..." (`SoundEffectsForm`: Pixabay, Freesound CC0 tip,
+  YouTube Audio Library, Mixkit, Sonniss, ZapSplat; BBC excluded for its non-commercial licence; links only, no network code).
+- **Release v0.4.0-preview** (tag at 277f1a9, Latest, not pre-release) with versioned and version-free Setup.exe and zip;
+  the stable link was verified to redirect to 0.4.0. The packaged exe was smoke-tested from `artifacts\` (not the
+  installer). **Owner's installed copy is still 0.3.1: owner to run the installer.**
+- **GitHub ruleset "Main"** (id 28291104) on the default branch: no deletion, no force push, PR required (0 approvals),
+  required checks "App build (Windows)" and "Core tests (Ubuntu + ffmpeg)", admin bypass "pull requests only". Direct
+  pushes to `main` are rejected, so docs updates go via a PR too.
+- **#27 `feature/sticky-tools` (open):** Arrow/Box/Text tools stay selected after drawing (V/Esc for Select); clicking an
+  existing annotation with a drawing tool still selects/moves it; clicking away from a text box being typed finishes it;
+  arrow keys nudge the selected annotation 1 px of 1080p output (Shift 10 px) via new `TimelineOps.NudgeAnnotation`
+  (tests). Unexplained: one playhead jump to 0:20 during the first scripted burst of arrow presses; not reproduced in 113
+  more presses.
+- **#28 `fix/overlay-edge-and-preview-zoom` (open):** preview zoom-out (magnifier in the preview's top-right corner,
+  Ctrl+scroll 40-100%) shows overlay outlines/grips outside the frame so big overlays can be resized; exported video
+  defaults into the project folder for saved projects.
+- **Unresolved: overlay "sliver".** Owner reports an overlaid image leaves a sliver of the video visible on the left even
+  when bigger than the frame. NOT reproduced (red 1920x1080 image overlay at 120%, centred and with its left edge on the
+  frame edge, covered edge-to-edge). Waiting on owner: preview or export? image or video, what size? cropped/zoomed? The
+  crop/zoom path in `OverlayLanePlayer.Draw` (`Rectangle.Round` + `TileFlipXY`) is the likely suspect.
+
+**Next steps (in order):**
+1. Merge #27 and #28, then release 0.4.1-preview (`package-preview.ps1`, smoke-test the `artifacts\` exe, release with
+   versioned + version-free assets).
+2. Owner installs 0.4.x (installed is 0.3.1).
+3. Investigate the overlay sliver once the owner's details arrive (see above).
+4. Owner to check on screen what has not been seen yet: clip hover tooltip, New project dialog, export-done dialog.
+5. Stability items: LibVLC shutdown race; long-form export command length; proxy robustness; `Project.Version` check
+   (details in the 2026-11-27 list below, items 2-5).
+6. Small follow-ups: a `Frames` folder for exported PNG stills; "Save as..." on an untitled project creating a project
+   folder; single first-frame thumbnail for overlay clips; consider coalescing repeated nudge undo steps.
 
 ### 2026-11-27 session close: PRs #20-#23 merged to `main` (11bf22f)
 All CI green. 327 core tests pass; build 0 warnings. Nothing open on `main`.
@@ -22,8 +67,7 @@ All CI green. 327 core tests pass; build 0 warnings. Nothing open on `main`.
   robustness 6, SOLID 5, long-timeline performance 5.
 
 **Next steps (in order):**
-1. Release 0.4.0-preview (vertical projects, vertical fill, delete/ripple delete, data-loss fixes) and install it
-   (installed is 0.3.1).
+1. ~~Release 0.4.0-preview~~ DONE 2026-11-28 (released; installing it is still the owner's step).
 2. LibVLC shutdown race: thread-pool player calls can run after Dispose (`PlaybackEngine.cs` ~149-153,
    `OverlayLanePlayer` ~217, `AudioLanePlayer` ~133); act on callback flags on the UI thread and drain before dispose.
 3. Long-form export: one `ffmpeg -i` per clip and per annotation PNG can hit the command-length limit (~a few hundred
