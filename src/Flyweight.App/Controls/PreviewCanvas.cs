@@ -737,6 +737,7 @@ public sealed class PreviewCanvas : Control
         base.OnMouseDown(e);
         Focus();
         if (e.Button != MouseButtons.Left || _session is null) return;
+        bool wasTyping = _editor is not null;
         CommitTextEdit();
         _engine.Pause();
 
@@ -744,7 +745,18 @@ public sealed class PreviewCanvas : Control
         var norm = ToNorm(e.Location);
         _dragStartNorm = norm;
 
-        if (_tool is Tool.Arrow or Tool.Box)
+        // Drawing tools stay chosen until you pick another (V / Esc for Select) (owner, 2026-11-28): they used to drop
+        // back to Select after every box. So that you can still adjust what's there, a click ON an existing
+        // annotation (or the selected one's handles) selects / moves / resizes it as Select would, and a click away
+        // from a text box you're typing in just finishes the typing instead of starting another one.
+        bool drawing = _tool is Tool.Arrow or Tool.Box or Tool.Text;
+        if (drawing && (wasTyping && _tool == Tool.Text || OnAnnotation(e.Location, canvas)))
+        {
+            if (wasTyping && _tool == Tool.Text && !OnAnnotation(e.Location, canvas)) { Select(null); Invalidate(); return; }
+            drawing = false; // fall through to the Select behaviour below
+        }
+
+        if (drawing && _tool is Tool.Arrow or Tool.Box)
         {
             if (TimelineOps.Locate(_session.Project, _engine.Position) is null) return;
             _drag = DragMode.Create;
@@ -756,11 +768,10 @@ public sealed class PreviewCanvas : Control
             return;
         }
 
-        if (_tool == Tool.Text)
+        if (drawing && _tool == Tool.Text)
         {
             Annotation? created = null;
             _session.Execute(p => created = TimelineOps.CreateAnnotation(p, _engine.Position, AnnotationKind.Text, norm.X, norm.Y, 0, 0));
-            Tool = Tool.Select;
             if (created is not null)
             {
                 Select(created.Id);
@@ -927,7 +938,6 @@ public sealed class PreviewCanvas : Control
                 _session.Execute(p => created = TimelineOps.CreateAnnotation(p, _engine.Position, c.Kind, c.X1, c.Y1, c.X2, c.Y2));
                 if (created is not null) Select(created.Id);
             }
-            Tool = Tool.Select;
             Invalidate();
         }
         else if (_drag != DragMode.None)
@@ -939,6 +949,13 @@ public sealed class PreviewCanvas : Control
         _dragOrigin = null;
         _reframeMoved = false;
         if (wasReframing) Invalidate(); // back to the 9:16 result
+    }
+
+    /// <summary>On a visible annotation, or on a handle of the selected one.</summary>
+    bool OnAnnotation(Point pt, RectangleF canvas)
+    {
+        if (Selected() is { } sel && IsVisibleNow(sel) && Handles(sel, canvas).Any(h => Distance(h, pt) <= HandleSize)) return true;
+        return TimelineOps.VisibleAt(_session.Project, _engine.Position).Any(a => AnnotationRenderer.HitTest(a, canvas, pt));
     }
 
     protected override void OnMouseDoubleClick(MouseEventArgs e)
