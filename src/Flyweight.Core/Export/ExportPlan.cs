@@ -44,9 +44,7 @@ public sealed class ExportPlan
         if (p.Timeline.Count == 0) throw new InvalidOperationException("The timeline is empty.");
 
         var (w, h) = settings.SizeFor(p.Shape);
-        // Frame rate: the first VIDEO clip's (a still's nominal 30 fps shouldn't decide it).
-        double fps = settings.FrameRate > 0 ? settings.FrameRate
-                   : p.Timeline.Select(c => p.FindMedia(c.SourceId)).FirstOrDefault(m => m is { IsStill: false })?.Fps is > 0 and var f ? f : 30;
+        double fps = FrameRateFor(p, settings);
         string fpsStr = Num(Math.Round(fps, 3));
 
         var args = new List<string>();
@@ -202,7 +200,7 @@ public sealed class ExportPlan
             a.AddRange(video);
             a.AddRange([
                 "-r", fpsStr,
-                "-c:a", "aac", "-b:a", "320k", "-ar", "48000", "-ac", "2",
+                "-c:a", "aac", "-b:a", $"{AudioKbps}k", "-ar", "48000", "-ac", "2",
                 "-movflags", "+faststart",
                 "-write_tmcd", "0", // no camera timecode track: it crashed ffmpeg's mp4 writer on DJI proxies
                 outputPath,
@@ -218,6 +216,26 @@ public sealed class ExportPlan
             Duration = total,
             FrameRate = fps,
         };
+    }
+
+    /// <summary>Output frame rate: the setting, else the first VIDEO clip's (a still's nominal 30 fps shouldn't decide it).</summary>
+    public static double FrameRateFor(Project p, ExportSettings settings) =>
+        settings.FrameRate > 0 ? settings.FrameRate
+        : p.Timeline.Select(c => p.FindMedia(c.SourceId)).FirstOrDefault(m => m is { IsStill: false })?.Fps is > 0 and var f ? f : 30;
+
+    /// <summary>The AAC bitrate every export uses.</summary>
+    public const int AudioKbps = 320;
+
+    /// <summary>
+    /// Expected size of the finished file, before exporting. The graphics-chip encoder runs at the target bitrate, so
+    /// it lands close to this; the x264 fallback is capped at the same rate and comes out at or below it (simple
+    /// screen recordings much smaller). Container overhead is well under 1%.
+    /// </summary>
+    public static long EstimateBytes(Project p, ExportSettings settings)
+    {
+        var (w, h) = settings.SizeFor(p.Shape);
+        int kbps = YouTubeBitrateKbps(Math.Min(w, h), FrameRateFor(p, settings)) + AudioKbps;
+        return (long)(TimelineOps.TotalDuration(p).TotalSeconds * kbps * 1000 / 8);
     }
 
     /// <summary>

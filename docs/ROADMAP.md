@@ -1,6 +1,24 @@
 # Roadmap & status
 
-_Last updated: 2026-11-27 (PRs #20-#23 merged; session close)_
+_Last updated: 2026-12-05 (export size estimate + Cancel fix, PR open)_
+
+### 2026-12-05: export size estimate + reliable Cancel (D47, D48), branch `feature/export-size-estimate`
+Done (PR open, not yet verified in the UI):
+- Export dialog shows a "File size" row: "About X GB (m:ss at N Mbit/s)", warns in orange if the target drive has
+  less than 110% of the estimate free.
+- Cancel / window X ask "Stop the export?" (Stop export / Keep exporting); stopping is immediate in the UI.
+- Annotation PNG rendering no longer freezes the UI (progress "Rendering annotations... N%", cancellable).
+- 334/334 tests passed (incl. ffmpeg integration). App builds.
+
+**Open items for next session**
+1. Owner to verify in the real app with a real project: size row updates on 1080p/4K switch; Cancel during
+   "Rendering annotations"; Stop/Keep prompt; X mid-export closes after stopping; no leftover `.exporting.mp4`.
+2. Owner has not chosen how cancelled-export partial files are handled. Today the `.exporting.mp4` is auto-deleted
+   (a killed MP4 has no moov atom, so it won't play). Options: (1, recommended) keep auto-delete, but warn +
+   "Show in Explorer" if the delete fails, and offer to clean stale `.exporting.mp4` files at the next export;
+   (2) a "Delete partial file" checkbox in the stop prompt; (3) fragmented MP4 so partials play (touches rule 9,
+   needs owner approval).
+3. Older docs PR #29 (`docs/session-close-2026-11-28`, 2026-11-28 notes, adds D46) is still open and unmerged.
 
 ### 2026-11-27 session close: PRs #20-#23 merged to `main` (11bf22f)
 All CI green. 327 core tests pass; build 0 warnings. Nothing open on `main`.
