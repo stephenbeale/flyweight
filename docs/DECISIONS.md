@@ -612,3 +612,14 @@ more", with the frame cut around the video like a window; blurred bars stay avai
   uses the same `Fills` and `FrameSlice`. Split, freeze frame and Reset look copy `FrameX`/`FitWhole` (`CopyLook`).
 - **Preview sharpness:** the slice comes from the 960x540 proxy, so it's about 304 px wide before scaling; soft in
   the preview, sharp in the export (originals). Same trade-off as portrait clips in D41.
+
+### D46. Project folders; sticky drawing tools; preview zoom-out (2026-11-28)
+- **Project folder:** a new project lives in `<Name>/<Name>.flyweight` with `Thumbnails/` and `Freeze frames/` beside it
+  (`ProjectFolders`, Core, tested). YouTube thumbnails, freeze frames and (for saved projects) exports default there, so
+  everything for one video is in one place. Existing loose `.flyweight` files keep working unchanged.
+- **Sticky tools:** Arrow/Box/Text stay selected after drawing (V/Esc returns to Select), as editors normally do.
+  Clicking an existing annotation still selects/moves it. Arrow keys nudge by 1 px of 1080p output (Shift 10 px),
+  through `TimelineOps.NudgeAnnotation` like every other edit.
+- **Preview zoom-out (40-100%):** view-only; lets overlay outlines/grips outside the frame be reached. It does not
+  change what is rendered or exported.
+- **Minimum clip length stays 100 ms** (owner's choice); a refused split now says why.
