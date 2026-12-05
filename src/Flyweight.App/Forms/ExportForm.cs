@@ -14,11 +14,13 @@ public sealed class ExportForm : Form
     readonly ComboBox _resolution = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
     readonly TextBox _path = new() { Width = 330 };
     readonly Button _browse = new() { Text = "Browse…", AutoSize = true };
+    readonly Label _estimate = new() { AutoSize = true, ForeColor = Color.DimGray, Anchor = AnchorStyles.Left };
     readonly ProgressBar _progress = new() { Width = 430, Height = 18, Maximum = 1000 };
     readonly Label _status = new() { AutoSize = true, ForeColor = Color.DimGray, Text = "H.264 / AAC MP4, YouTube's recommended upload settings." };
     readonly Button _export = new() { Text = "Export", AutoSize = true };
     readonly Button _cancel = new() { Text = "Close", AutoSize = true };
     CancellationTokenSource? _cts;
+    bool _closeWhenStopped;
 
     // YouTube details (D31): saved with the project and written beside the video as "<name> - YouTube.txt".
     readonly TextBox _ytTitle = new() { Width = 430 };
@@ -55,6 +57,11 @@ public sealed class ExportForm : Form
         var pathRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
         pathRow.Controls.AddRange([_path, _browse]);
         layout.Controls.Add(pathRow, 1, 1);
+        layout.Controls.Add(new Label { Text = "File size", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 2);
+        layout.Controls.Add(_estimate, 1, 2);
+        _resolution.SelectedIndexChanged += (_, _) => UpdateEstimate();
+        _path.TextChanged += (_, _) => UpdateEstimate();
+        UpdateEstimate();
 
         // YouTube details
         var yt = project.YouTube;
@@ -63,34 +70,35 @@ public sealed class ExportForm : Form
         _ytTags.Text = yt.Tags;
         _ytSave.Checked = yt.SaveTextFile;
         var ytHeading = new Label { Text = "YOUTUBE DETAILS", AutoSize = true, ForeColor = Color.DimGray, Font = new Font(Font.FontFamily, 7.5f, FontStyle.Bold), Margin = new Padding(3, 12, 3, 2) };
-        layout.Controls.Add(ytHeading, 0, 2);
+        layout.Controls.Add(ytHeading, 0, 3);
         layout.SetColumnSpan(ytHeading, 2);
-        layout.Controls.Add(new Label { Text = "Title", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 3);
-        layout.Controls.Add(_ytTitle, 1, 3);
-        layout.Controls.Add(new Label { Text = "Description", AutoSize = true, Anchor = AnchorStyles.Left | AnchorStyles.Top, Margin = new Padding(3, 6, 3, 3) }, 0, 4);
-        layout.Controls.Add(_ytDescription, 1, 4);
-        layout.Controls.Add(new Label { Text = "Tags", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 5);
-        layout.Controls.Add(_ytTags, 1, 5);
-        layout.Controls.Add(_ytInfo, 1, 6);
-        layout.Controls.Add(_ytSave, 1, 7);
+        layout.Controls.Add(new Label { Text = "Title", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 4);
+        layout.Controls.Add(_ytTitle, 1, 4);
+        layout.Controls.Add(new Label { Text = "Description", AutoSize = true, Anchor = AnchorStyles.Left | AnchorStyles.Top, Margin = new Padding(3, 6, 3, 3) }, 0, 5);
+        layout.Controls.Add(_ytDescription, 1, 5);
+        layout.Controls.Add(new Label { Text = "Tags", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 6);
+        layout.Controls.Add(_ytTags, 1, 6);
+        layout.Controls.Add(_ytInfo, 1, 7);
+        layout.Controls.Add(_ytSave, 1, 8);
         foreach (var box in new[] { _ytTitle, _ytDescription, _ytTags }) box.TextChanged += (_, _) => UpdateYouTubeInfo();
         UpdateYouTubeInfo();
 
-        layout.Controls.Add(_progress, 0, 8);
+        layout.Controls.Add(_progress, 0, 9);
         layout.SetColumnSpan(_progress, 2);
-        layout.Controls.Add(_status, 0, 9);
+        layout.Controls.Add(_status, 0, 10);
         layout.SetColumnSpan(_status, 2);
         var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill };
         buttons.Controls.AddRange([_cancel, _export]);
-        layout.Controls.Add(buttons, 0, 10);
+        layout.Controls.Add(buttons, 0, 11);
         layout.SetColumnSpan(buttons, 2);
         Controls.Add(layout);
 
         AcceptButton = _export;
         _browse.Click += (_, _) => Browse();
         _export.Click += async (_, _) => await ExportAsync();
-        _cancel.Click += (_, _) => { if (_cts is not null) _cts.Cancel(); else Close(); };
-        FormClosing += (_, e) => { if (_cts is not null) { e.Cancel = true; _cts.Cancel(); } };
+        _cancel.Click += (_, _) => { if (_cts is not null) ConfirmCancel(); else Close(); };
+        // Closing mid-export asks first too; the form closes itself once the export has stopped.
+        FormClosing += (_, e) => { if (_cts is not null) { e.Cancel = true; if (ConfirmCancel()) _closeWhenStopped = true; } };
     }
 
     void Browse()
@@ -128,18 +136,21 @@ public sealed class ExportForm : Form
         try
         {
             // Same renderer as the preview → WYSIWYG overlays.
-            var overlays = OverlayRenderer.RenderAll(_project, w, h, temp);
+            var ct = _cts.Token;
+            var overlays = await OverlayRenderer.RenderAllAsync(_project, w, h, temp,
+                new Progress<double>(p => { if (!Stopping) _status.Text = $"Rendering annotations… {p:P0}"; }), ct);
             var plan = ExportPlan.Build(_project, settings, overlays, working);
             var sw = Stopwatch.StartNew();
             var progress = new Progress<double>(p =>
             {
+                if (Stopping) return; // a report ffmpeg sent just before it was stopped
                 if (p == 0) sw.Restart(); // the CPU fallback starts again from 0%
                 _progress.Value = (int)(p * 1000);
                 var eta = p > 0.02 ? TimeSpan.FromSeconds(sw.Elapsed.TotalSeconds * (1 - p) / p) : (TimeSpan?)null;
                 _status.Text = $"Exporting… {p:P0}" + (eta is { } e ? $"  ·  about {e:m\\:ss} left" : "");
             });
             _status.Text = "Exporting…";
-            await plan.RunAsync(progress, _cts.Token);
+            await plan.RunAsync(progress, ct);
             File.Move(working, output, overwrite: true); // the user already agreed to replace it
 
             _progress.Value = 1000;
@@ -156,7 +167,8 @@ public sealed class ExportForm : Form
         }
         catch (OperationCanceledException)
         {
-            _status.Text = "Cancelled.";
+            _status.Text = "Export cancelled.";
+            _progress.Value = 0;
             TryDelete(working);
         }
         catch (Exception ex)
@@ -172,8 +184,68 @@ public sealed class ExportForm : Form
             _cts = null;
             _export.Enabled = _resolution.Enabled = _path.Enabled = _browse.Enabled = true;
             _cancel.Text = "Close";
+            _cancel.Enabled = true;
+            if (_closeWhenStopped) BeginInvoke(Close);
         }
     }
+
+    /// <summary>True once the user has asked to stop the running export.</summary>
+    bool Stopping => _cts is null || _cts.IsCancellationRequested;
+
+    /// <summary>"Stop exporting?" — and if yes, stop ffmpeg now. True if the export is being stopped.</summary>
+    bool ConfirmCancel()
+    {
+        if (_cts is null) return false;
+        if (_cts.IsCancellationRequested) return true; // already stopping
+        var stop = new TaskDialogButton("Stop export");
+        var keep = new TaskDialogButton("Keep exporting");
+        var page = new TaskDialogPage
+        {
+            Caption = "Export for YouTube",
+            Heading = "Stop the export?",
+            Text = "The part-finished video is deleted. Any existing file at that path is left as it was.",
+            Icon = TaskDialogIcon.Warning,
+            Buttons = { stop, keep },
+            DefaultButton = keep,
+        };
+        if (TaskDialog.ShowDialog(this, page) != stop || _cts is null) return false; // it may have finished meanwhile
+        _cts.Cancel();
+        _status.Text = "Stopping…";
+        _cancel.Enabled = false;
+        return true;
+    }
+
+    /// <summary>
+    /// "About 1.2 GB (12:34 at 16 Mbit/s)", before exporting, so the user knows what they're committing to; warns when
+    /// the chosen drive hasn't room for it.
+    /// </summary>
+    void UpdateEstimate()
+    {
+        if (_resolution.SelectedIndex < 0) return;
+        var settings = new ExportSettings { Resolution = ExportResolutions.All[_resolution.SelectedIndex].Value };
+        long bytes = ExportPlan.EstimateBytes(_project, settings);
+        var (w, h) = settings.SizeFor(_project.Shape);
+        double mbps = (ExportPlan.YouTubeBitrateKbps(Math.Min(w, h), ExportPlan.FrameRateFor(_project, settings)) + ExportPlan.AudioKbps) / 1000.0;
+        var length = TimelineOps.TotalDuration(_project);
+        var shown = length.TotalHours >= 1 ? length.ToString(@"h\:mm\:ss") : length.ToString(@"m\:ss");
+        var text = $"About {FormatSize(bytes)}  ({shown} at {mbps:0.#} Mbit/s)";
+        var color = Color.DimGray;
+        try
+        {
+            var root = Path.GetPathRoot(Path.GetFullPath(_path.Text.Trim()));
+            if (!string.IsNullOrEmpty(root) && new DriveInfo(root) is { IsReady: true } drive && drive.AvailableFreeSpace < bytes * 11 / 10)
+            {
+                text += $"\n⚠ Only {FormatSize(drive.AvailableFreeSpace)} free on {root.TrimEnd('\\')}";
+                color = Color.DarkOrange;
+            }
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException or UnauthorizedAccessException) { /* half-typed path */ }
+        _estimate.Text = text;
+        _estimate.ForeColor = color;
+    }
+
+    static string FormatSize(long bytes) =>
+        bytes >= 1L << 30 ? $"{bytes / (double)(1L << 30):0.0} GB" : $"{Math.Max(1, bytes >> 20)} MB";
 
     /// <summary>The file is already there: replace it, keep both (a numbered name), or stop. Null = stop.</summary>
     string? AskAboutExisting(string output)

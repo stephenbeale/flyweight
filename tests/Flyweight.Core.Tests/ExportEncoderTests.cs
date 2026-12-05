@@ -43,6 +43,18 @@ public class ExportEncoderTests
         Assert.Equal("out.mp4", plan.FallbackArguments![^1]);
     }
 
+    [Theory]
+    [InlineData(ExportResolution.P1080, 20_400_000)]  // 10 s × (16 000 + 320) kbit/s ÷ 8
+    [InlineData(ExportResolution.P1440, 40_400_000)]  // 10 s × (32 000 + 320) kbit/s ÷ 8
+    public void Size_estimate_is_the_target_bitrate_times_the_length(ExportResolution res, long bytes)
+    {
+        var p = new Project();
+        var m = new SourceMedia { OriginalPath = "a.mp4", Duration = TimeSpan.FromSeconds(10), Fps = 59.94, Width = 1920, Height = 1080, HasAudio = true };
+        p.Media.Add(m);
+        TimelineOps.Append(p, m);
+        Assert.Equal(bytes, ExportPlan.EstimateBytes(p, new ExportSettings { Resolution = res }));
+    }
+
     [Fact]
     public void Cpu_only_has_no_fallback()
     {

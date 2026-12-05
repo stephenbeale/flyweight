@@ -623,3 +623,26 @@ more", with the frame cut around the video like a window; blurred bars stay avai
 - **Preview zoom-out (40-100%):** view-only; lets overlay outlines/grips outside the frame be reached. It does not
   change what is rendered or exported.
 - **Minimum clip length stays 100 ms** (owner's choice); a refused split now says why.
+
+### D47. Export size is estimated from the target bitrate x length (2026-12-05)
+Owner wanted to know the file size before exporting.
+- `ExportPlan.EstimateBytes` = (`YouTubeBitrateKbps` + `AudioKbps` 320) kbit/s x timeline length / 8. 1080p60 for 10 s
+  is 20,400,000 bytes; 1440p is 40,400,000. `FrameRateFor` was extracted from `Build` so the estimate and the
+  command agree.
+- **Why not a sample encode:** exports are bitrate-targeted, so the formula is accurate for Quick Sync (fixed target)
+  and a ceiling for the x264 fallback (CRF capped at the same maxrate). A sample encode would be more precise but adds
+  a delay before the dialog is usable; rejected.
+- The dialog shows "About X GB (m:ss at N Mbit/s)" and warns if the target drive has under 110% of it free.
+
+### D48. Cancel asks first, stops immediately in the UI, and renders off the UI thread (2026-12-05)
+Owner report: pressing Cancel did nothing and progress kept going.
+- **Probable cause (not yet confirmed on a real project):** `OverlayRenderer.RenderAll` ran synchronously on the UI
+  thread; the freeze let Windows' Not-Responding ghost window swallow the Cancel clicks.
+- **Fix:** `RenderAllAsync(..., IProgress<double>?, CancellationToken)`. Drawing stays on the UI thread
+  (`AnnotationRenderer` has static, non-thread-safe GDI objects); only the PNG encode runs via `Task.Run`, awaited per
+  annotation, so the dialog stays responsive and shows "Rendering annotations... N%".
+- **Behaviour:** Cancel and the window X show a TaskDialog "Stop the export?" (Stop export / Keep exporting, default
+  Keep). On Stop: `_cts.Cancel()`, status "Stopping...", Cancel disabled, late progress reports ignored, then
+  "Export cancelled." with the bar reset. X closes the form once stopped.
+- **Partial files:** the `.exporting.mp4` is auto-deleted on cancel (no moov atom, unplayable anyway). Whether to
+  change that is an open owner decision (see ROADMAP 2026-12-05).
