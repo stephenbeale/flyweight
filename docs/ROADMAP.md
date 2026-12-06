@@ -1,6 +1,11 @@
 # Roadmap & status
 
-_Last updated: 2026-12-05 (export size estimate + Cancel fix, PR open)_
+_Last updated: 2026-12-06 (Save a copy, branch `feature/save-project-copy`)_
+
+### 2026-12-06: Save a copy (D50), branch `feature/save-project-copy`
+- Save ▾ → "Save a copy…": writes the project elsewhere and keeps working on the open file (`ProjectSession.SaveCopy`,
+  3 tests in `SessionSafetyTests`; 337/337 pass). Only the project file is copied, not the footage.
+- **Owner to test next session (NOT yet tested in the app):** Save ▾ → Save a copy… with unsaved changes; title stays on original, still dirty; copy listed under Open recent below current project. Follow-up option: also copy footage/freeze frames into the new folder.
 
 ### 2026-12-05: export size estimate + reliable Cancel (D47, D48), branch `feature/export-size-estimate`
 Done (PR open, not yet verified in the UI):

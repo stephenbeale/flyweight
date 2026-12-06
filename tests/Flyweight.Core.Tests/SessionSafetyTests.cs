@@ -75,4 +75,63 @@ public class SessionSafetyTests
         Assert.Empty(s.Project.Timeline); // the one undo step left is the original append
         Assert.False(s.CanUndo);
     }
+
+    [Fact]
+    public void SaveCopy_writes_the_project_elsewhere_and_keeps_working_on_the_open_file()
+    {
+        var dir = Directory.CreateTempSubdirectory("flyweight-copy-").FullName;
+        try
+        {
+            var (s, id) = OneClip();
+            var original = Path.Combine(dir, "My video.flyweight");
+            s.Save(original);
+            s.Execute(p => TimelineOps.TrimIn(p, id, S(2))); // an unsaved change
+
+            var copy = Path.Combine(dir, "Backup", "My video copy.flyweight");
+            Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+            s.SaveCopy(copy);
+
+            Assert.Equal(original, s.FilePath);      // still working on the original
+            Assert.True(s.IsDirty);                  // and its change is still unsaved
+            Assert.True(s.CanUndo);
+            Assert.Equal(S(2), ProjectSerializer.Load(copy).Timeline[0].In); // the copy has the change
+            Assert.Equal(TimeSpan.Zero, ProjectSerializer.Load(original).Timeline[0].In); // the original file doesn't
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
+    public void SaveCopy_onto_the_open_file_is_a_normal_save()
+    {
+        var dir = Directory.CreateTempSubdirectory("flyweight-copy-").FullName;
+        try
+        {
+            var (s, id) = OneClip();
+            var original = Path.Combine(dir, "My video.flyweight");
+            s.Save(original);
+            s.Execute(p => TimelineOps.TrimIn(p, id, S(3)));
+
+            s.SaveCopy(Path.Combine(dir, "MY VIDEO.flyweight")); // same file, different case
+
+            Assert.False(s.IsDirty);
+            Assert.Equal(S(3), ProjectSerializer.Load(original).Timeline[0].In);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
+    public void SaveCopy_of_an_untitled_project_leaves_it_untitled()
+    {
+        var dir = Directory.CreateTempSubdirectory("flyweight-copy-").FullName;
+        try
+        {
+            var (s, _) = OneClip();
+            var copy = Path.Combine(dir, "Untitled copy.flyweight");
+            s.SaveCopy(copy);
+            Assert.Null(s.FilePath);
+            Assert.True(s.IsDirty);
+            Assert.True(File.Exists(copy));
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
 }

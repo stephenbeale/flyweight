@@ -1496,6 +1496,10 @@ public sealed class MainForm : Form
         var b = new ToolStripSplitButton("Save") { ToolTipText = "Save project (Ctrl+S) · ▾ Save as… (Ctrl+Shift+S)", ForeColor = Theme.Text, DisplayStyle = ToolStripItemDisplayStyle.Text };
         b.ButtonClick += (_, _) => { SaveProject(false); b.Owner?.Invalidate(); };
         b.DropDownItems.Add(new ToolStripMenuItem("Save as…", null, (_, _) => SaveProject(true)) { ShortcutKeyDisplayString = "Ctrl+Shift+S" });
+        b.DropDownItems.Add(new ToolStripMenuItem("Save a copy…", null, (_, _) => SaveCopy())
+        {
+            ToolTipText = "Save the project somewhere else (a backup, another drive) and keep working on this one",
+        });
         b.DropDownClosed += (_, _) => b.Owner?.Invalidate();
         return b;
     }
@@ -1597,6 +1601,44 @@ public sealed class MainForm : Form
         {
             MessageBox.Show(this, ex.Message, "Save failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Save a copy of the project to a new place and carry on with the one that's open (unlike Save as, which switches
+    /// to the new file). The copy points at the same footage, so it opens anywhere that footage can be reached.
+    /// </summary>
+    void SaveCopy()
+    {
+        _preview.CommitTextEdit();
+        var current = _session.FilePath;
+        var name = current is null ? "My video" : Path.GetFileNameWithoutExtension(current);
+        using var dlg = new SaveFileDialog
+        {
+            Filter = $"Flyweight project|*{ProjectSerializer.FileExtension}",
+            FileName = name + " copy" + ProjectSerializer.FileExtension,
+            InitialDirectory = current is not null ? Path.GetDirectoryName(current) : NewProjectForm.DefaultFolder(null),
+            Title = "Save a copy of the project",
+        };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            _session.SaveCopy(dlg.FileName);
+            if (_session.FilePath is { } open && string.Equals(open, dlg.FileName, StringComparison.OrdinalIgnoreCase))
+            {
+                _statusText.Text = $"Saved {Path.GetFileName(open)}";
+                return;
+            }
+            // List the copy under Open recent, but keep the project you're working on at the top.
+            var recent = RecentProjects.Add(RecentProjects.Load(RecentPath), dlg.FileName);
+            if (current is not null) recent = RecentProjects.Add(recent, current);
+            RecentProjects.Save(RecentPath, recent);
+            _statusText.Text = $"Saved a copy as {Path.GetFileName(dlg.FileName)}. You're still working on " +
+                               (current is null ? "the untitled project" : Path.GetFileName(current)) + ".";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Couldn't save the copy", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
