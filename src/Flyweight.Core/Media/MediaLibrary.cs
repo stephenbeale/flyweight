@@ -307,11 +307,40 @@ public sealed class MediaLibrary
         StateChanged?.Invoke(this, id);
     }
 
+    /// <summary>
+    /// After a file is relinked (its folder renamed or moved), carry its cached proxy, thumbnail and audio over to the
+    /// new path's cache key, so long footage isn't re-optimised. A rename/move keeps the size and modified time, so
+    /// the old key is the old path with the file's current size and time. Best effort: on any failure the proxy is
+    /// simply rebuilt.
+    /// </summary>
+    public void AdoptCache(string oldPath, string newPath)
+    {
+        try
+        {
+            var fi = new FileInfo(newPath);
+            if (!fi.Exists) return;
+            string oldKey = CacheKey(oldPath, fi.Length, fi.LastWriteTimeUtc), newKey = CacheKey(newPath, fi.Length, fi.LastWriteTimeUtc);
+            if (oldKey == newKey) return;
+            foreach (var suffix in new[] { "-p2", "-still", "-audio" })
+            {
+                var from = Path.Combine(CacheDirectory, oldKey + suffix);
+                var to = Path.Combine(CacheDirectory, newKey + suffix);
+                if (Directory.Exists(from) && !Directory.Exists(to)) Directory.Move(from, to);
+            }
+        }
+        catch (Exception) { /* not worth failing a relink over: the proxy gets rebuilt */ }
+    }
+
     /// <summary>Cache folder name from path + size + modified time, so an edited file gets a new proxy.</summary>
     static string CacheKey(string path)
     {
         var fi = new FileInfo(path);
-        var id = $"{fi.FullName.ToLowerInvariant()}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}";
+        return CacheKey(fi.FullName, fi.Length, fi.LastWriteTimeUtc);
+    }
+
+    static string CacheKey(string path, long length, DateTime modifiedUtc)
+    {
+        var id = $"{Path.GetFullPath(path).ToLowerInvariant()}|{length}|{modifiedUtc.Ticks}";
         return Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(id)))[..16];
     }
 }

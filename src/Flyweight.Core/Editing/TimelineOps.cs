@@ -624,6 +624,18 @@ public static class TimelineOps
         p.Media.RemoveAll(m => m.Id == mediaId);
     }
 
+    /// <summary>
+    /// Point files at their new locations (a moved or renamed folder). Every clip, overlay and audio item using them
+    /// follows, since they refer to the media by id. Media ids not in the project are ignored. One call = one undo step.
+    /// </summary>
+    public static int RelinkMedia(Project p, IReadOnlyDictionary<Guid, string> newPaths)
+    {
+        int n = 0;
+        foreach (var m in p.Media)
+            if (newPaths.TryGetValue(m.Id, out var path) && !string.IsNullOrWhiteSpace(path) && m.OriginalPath != path) { m.OriginalPath = path; n++; }
+        return n;
+    }
+
     /// <summary>How many timeline clips, overlays and audio items use this file (to warn before removing it).</summary>
     public static int UsageCount(Project p, Guid mediaId) =>
         p.Timeline.Count(c => c.SourceId == mediaId) + p.AudioTrack.Count(a => a.SourceId == mediaId) +

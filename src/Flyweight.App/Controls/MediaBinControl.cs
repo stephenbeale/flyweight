@@ -16,6 +16,7 @@ public sealed class MediaBinControl : UserControl
     readonly Label _empty;
     readonly Dictionary<Guid, Bitmap> _thumbs = [];
     readonly Dictionary<Guid, CardInfo> _info = [];
+    readonly HashSet<Guid> _missing = []; // files not found on disk at the last Sync
     int _hot = -1;
 
     /// <summary>What a card shows besides the name (kept here: the ListViewItem only carries the media id).</summary>
@@ -46,6 +47,9 @@ public sealed class MediaBinControl : UserControl
 
     /// <summary>"Remove from project" (right-click, or Delete with the bin focused).</summary>
     public event Action<IReadOnlyList<Guid>>? RemoveRequested;
+
+    /// <summary>"Locate file…" on a file that's gone missing (moved, renamed or on a drive that isn't plugged in).</summary>
+    public event Action<Guid>? LocateRequested;
 
     /// <summary>The selected files, in bin order (empty if none).</summary>
     public IReadOnlyList<Guid> SelectedMediaIds =>
@@ -100,12 +104,16 @@ public sealed class MediaBinControl : UserControl
         menu.Items.Add(new ToolStripSeparator());
         var toEnd = menu.Items.Add("Add to end of timeline", null, (_, _) => AddToTimelineRequested?.Invoke(Sel()));
         menu.Items.Add(new ToolStripSeparator());
+        var locate = menu.Items.Add("Locate file…", null, (_, _) => { if (Sel() is [var one, ..]) LocateRequested?.Invoke(one); });
+        locate.ToolTipText = "Point it at the file's new place. Other missing files from the same folder are found too.";
+        menu.Items.Add(new ToolStripSeparator());
         var remove = menu.Items.Add("Remove from project (Del)", null, (_, _) => RemoveRequested?.Invoke(Sel()));
         menu.Opening += (_, e) =>
         {
             var ids = Sel();
             e.Cancel = ids.Count == 0;
             if (e.Cancel) return;
+            locate.Visible = ids.Count == 1 && _missing.Contains(ids[0]);
             // Audio files only go on the audio track (at the playhead); the video-only placements don't apply.
             bool anyVideo = ids.Any(id => !IsAudio(id)), allAudio = !anyVideo;
             before.Visible = after.Visible = overlay.Visible = anyVideo;
@@ -256,6 +264,7 @@ public sealed class MediaBinControl : UserControl
             var gone = (Guid)item.Tag!;
             _list.Items.Remove(item);
             _info.Remove(gone);
+            _missing.Remove(gone);
             if (_thumbs.Remove(gone, out var old)) old.Dispose();
         }
 
@@ -264,8 +273,11 @@ public sealed class MediaBinControl : UserControl
             var key = m.Id.ToString();
             var item = _list.Items[key] ?? _list.Items.Add(new ListViewItem([m.DisplayName, ""]) { Name = key, Tag = m.Id });
             var st = library.GetState(m.Id);
+            bool missing = !File.Exists(m.OriginalPath);
+            if (missing) _missing.Add(m.Id); else _missing.Remove(m.Id);
             string status = st.Status switch
             {
+                _ when missing => "Missing: right-click → Locate file…",
                 ProxyStatus.Ready when m.IsStill => $"{m.Width}×{m.Height}",
                 ProxyStatus.Ready when m.IsAudioOnly => $"{TimelineControl.FormatTime(m.Duration)}{(m.AudioChannels == 1 ? "  ·  mono" : "")}",
                 ProxyStatus.Optimising when m.IsAudioOnly => "Reading audio…",
@@ -277,7 +289,7 @@ public sealed class MediaBinControl : UserControl
             item.SubItems[1].Text = status;
             string kind = m.IsAudioOnly ? "AUDIO" : m.IsStill ? "IMAGE" : "VIDEO";
             double? progress = st.Status == ProxyStatus.Optimising ? st.Progress : st.Status == ProxyStatus.Queued ? 0 : null;
-            var info = new CardInfo(kind, status, progress, st.Status == ProxyStatus.Failed);
+            var info = new CardInfo(kind, status, missing ? null : progress, missing || st.Status == ProxyStatus.Failed);
             if (!_info.TryGetValue(m.Id, out var was) || was != info) { _info[m.Id] = info; _list.Invalidate(item.Bounds); }
             item.ToolTipText = st.Status == ProxyStatus.Failed ? $"{m.OriginalPath}\n\n{st.Error}" : m.OriginalPath;
             if (st.ThumbnailPath is { } tp && !_thumbs.ContainsKey(m.Id) && File.Exists(tp))
