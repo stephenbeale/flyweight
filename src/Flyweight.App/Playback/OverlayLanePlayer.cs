@@ -225,9 +225,11 @@ public sealed class OverlayLanePlayer : IDisposable
 
     /// <summary>
     /// Draw the overlays showing at <paramref name="position"/> into the preview's <paramref name="canvas"/> (16:9 or 9:16),
-    /// bottom track first. One still optimising shows as a dark box so you can still place it. UI thread.
+    /// bottom track first. One still optimising shows as a dark box so you can still place it. With
+    /// <paramref name="cropMode"/> the selected overlay's whole picture shows dimmed around its box, with crop handles.
+    /// UI thread.
     /// </summary>
-    public void Draw(Graphics g, RectangleF canvas, Project p, TimeSpan position, Guid? selectedId, Font font)
+    public void Draw(Graphics g, RectangleF canvas, Project p, TimeSpan position, Guid? selectedId, Font font, bool cropMode = false)
     {
         foreach (var o in TimelineOps.OverlaysAt(p, position))
         {
@@ -239,6 +241,7 @@ public sealed class OverlayLanePlayer : IDisposable
                 var full = new RectangleF(0, 0, layer.W, layer.H);
                 var pic = layer.IsOriginal ? full : Fit(OverlayLayout.Aspect(media), full);
                 g.InterpolationMode = InterpolationMode.Bilinear;
+                if (cropMode && o.Id == selectedId) DrawCutOff(g, snap, pic, PictureDest(canvas, o, media));
                 g.CompositingMode = CompositingMode.SourceCopy; // opaque video: no blending needed
                 if (!OverlayLayout.IsZoomed(o) && !OverlayLayout.IsCropped(o))
                     g.DrawImage(snap, dest, pic, GraphicsUnit.Pixel);
@@ -265,9 +268,13 @@ public sealed class OverlayLanePlayer : IDisposable
             }
             if (o.Id == selectedId)
             {
-                using var pen = new Pen(Color.FromArgb(0, 170, 255), 2f) { DashStyle = DashStyle.Dash };
-                g.DrawRectangle(pen, dest.X, dest.Y, dest.Width, dest.Height);
-                DrawGrips(g, dest);
+                if (cropMode) DrawCropFrame(g, dest);
+                else
+                {
+                    using var pen = new Pen(Color.FromArgb(0, 170, 255), 2f) { DashStyle = DashStyle.Dash };
+                    g.DrawRectangle(pen, dest.X, dest.Y, dest.Width, dest.Height);
+                    DrawGrips(g, dest);
+                }
             }
         }
     }
@@ -301,6 +308,56 @@ public sealed class OverlayLanePlayer : IDisposable
     /// Grips on the selected overlay: white bars at the edge midpoints (drag to crop) and square corners (drag to
     /// resize). PreviewCanvas hit-tests the same spots.
     /// </summary>
+    /// <summary>Crop mode: the whole picture, dimmed, where the crop has cut it off (the box is drawn over it after).</summary>
+    static void DrawCutOff(Graphics g, Bitmap snap, RectangleF pic, RectangleF whole)
+    {
+        using var attrs = new ImageAttributes();
+        // Darker and see-through: clearly "not in the video", but enough to aim the crop at.
+        attrs.SetColorMatrix(new ColorMatrix(
+        [
+            [0.45f, 0, 0, 0, 0], [0, 0.45f, 0, 0, 0], [0, 0, 0.45f, 0, 0], [0, 0, 0, 0.7f, 0], [0, 0, 0, 0, 1],
+        ]));
+        attrs.SetWrapMode(WrapMode.TileFlipXY);
+        g.DrawImage(snap, Rectangle.Round(whole), pic.X, pic.Y, pic.Width, pic.Height, GraphicsUnit.Pixel, attrs);
+        using var outline = new Pen(Color.FromArgb(150, 255, 255, 255), 1f) { DashStyle = DashStyle.Dot };
+        g.DrawRectangle(outline, whole.X, whole.Y, whole.Width, whole.Height);
+    }
+
+    /// <summary>Crop mode handles: a solid white frame with L-shaped corners and edge bars, like a photo app's crop tool.</summary>
+    static void DrawCropFrame(Graphics g, RectangleF r)
+    {
+        var old = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.None;
+        using (var shadow = new Pen(Color.FromArgb(140, 0, 0, 0), 3f)) g.DrawRectangle(shadow, r.X, r.Y, r.Width, r.Height);
+        using (var line = new Pen(Color.White, 1f)) g.DrawRectangle(line, r.X, r.Y, r.Width, r.Height);
+        // Rule-of-thirds guides help line the crop up.
+        using (var third = new Pen(Color.FromArgb(90, 255, 255, 255), 1f))
+            for (int i = 1; i <= 2; i++)
+            {
+                float x = r.X + r.Width * i / 3, y = r.Y + r.Height * i / 3;
+                g.DrawLine(third, x, r.Top, x, r.Bottom);
+                g.DrawLine(third, r.Left, y, r.Right, y);
+            }
+        float len = Math.Min(18, Math.Min(r.Width, r.Height) / 3), th = 4;
+        using var b = new SolidBrush(Color.White);
+        void L(float x, float y, int sx, int sy)
+        {
+            // Two bars meeting at the corner, just outside the box.
+            g.FillRectangle(b, Math.Min(x - th * sx, x + len * sx), sy > 0 ? y - th : y, len + th, th);
+            g.FillRectangle(b, sx > 0 ? x - th : x, Math.Min(y - th * sy, y + len * sy), th, len + th);
+        }
+        L(r.Left, r.Top, 1, 1);
+        L(r.Right, r.Top, -1, 1);
+        L(r.Left, r.Bottom, 1, -1);
+        L(r.Right, r.Bottom, -1, -1);
+        float bar = Math.Min(22, Math.Min(r.Width, r.Height) / 4);
+        g.FillRectangle(b, r.Left + r.Width / 2 - bar / 2, r.Top - th, bar, th);
+        g.FillRectangle(b, r.Left + r.Width / 2 - bar / 2, r.Bottom, bar, th);
+        g.FillRectangle(b, r.Left - th, r.Top + r.Height / 2 - bar / 2, th, bar);
+        g.FillRectangle(b, r.Right, r.Top + r.Height / 2 - bar / 2, th, bar);
+        g.SmoothingMode = old;
+    }
+
     static void DrawGrips(Graphics g, RectangleF r)
     {
         var accent = Color.FromArgb(0, 170, 255);
@@ -333,6 +390,14 @@ public sealed class OverlayLanePlayer : IDisposable
     public static RectangleF Dest(RectangleF canvas, OverlayClip o, SourceMedia? media)
     {
         var (x, y, w, h) = OverlayLayout.Rect(o, media, canvas.Width / (double)canvas.Height);
+        return new RectangleF(canvas.X + (float)(x * canvas.Width), canvas.Y + (float)(y * canvas.Height),
+            (float)(w * canvas.Width), (float)(h * canvas.Height));
+    }
+
+    /// <summary>The whole (uncropped) picture in control pixels: <see cref="OverlayLayout.PictureRect"/>.</summary>
+    public static RectangleF PictureDest(RectangleF canvas, OverlayClip o, SourceMedia? media)
+    {
+        var (x, y, w, h) = OverlayLayout.PictureRect(o, media, canvas.Width / (double)canvas.Height);
         return new RectangleF(canvas.X + (float)(x * canvas.Width), canvas.Y + (float)(y * canvas.Height),
             (float)(w * canvas.Width), (float)(h * canvas.Height));
     }

@@ -646,3 +646,18 @@ Owner report: pressing Cancel did nothing and progress kept going.
   "Export cancelled." with the bar reset. X closes the form once stopped.
 - **Partial files:** the `.exporting.mp4` is auto-deleted on cancel (no moov atom, unplayable anyway). Whether to
   change that is an open owner decision (see ROADMAP 2026-12-05).
+
+### D49. Crop mode for overlays (2026-12-06)
+Owner: "add function to crop overlaid image", then, told crop already existed (D36): "it just resizes? I think [a crop
+mode] is a good idea". Dragging a CORNER resizes (D36/D38) and the edge bars are small, so cropping looked like resizing.
+- **Crop mode** (`PreviewCanvas.CropMode`) for the selected overlay. On: X, double-click the overlay in the preview,
+  the overlay's right-click menu, or the "Crop in preview" button in Properties → Crop. Off: Enter, Esc, X, the button
+  ("Done cropping"), a click off the overlay, choosing a drawing tool, or selecting something else.
+- In crop mode **every handle crops**: edges as before (`TrimOverlayEdge`), corners crop both their edges, and the
+  picture never slides. Dragging INSIDE the box slides the picture under it (`TimelineOps.SlideOverlayCrop`: the box
+  stays put and the same size, and the crop moves across the source within 0 to `MaxCropEach` per side).
+- The cut-off parts show **dimmed** (`OverlayLayout.PictureRect`, the whole picture with the crop undone, zoom kept),
+  inside a dotted outline, with a white frame, L-shaped corners and rule-of-thirds guides, so it reads as a crop tool.
+  Like the rest of the preview it is clipped to the frame.
+- Outside crop mode nothing changed (edges crop, corners resize), so existing habits still work.
+- X, not C: C is the marker alias.

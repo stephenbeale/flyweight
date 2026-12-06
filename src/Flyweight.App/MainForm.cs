@@ -459,6 +459,12 @@ public sealed class MainForm : Form
             }
             ShowOverlayUnderPlayhead(oid);
         };
+        _overlayProps.CropModeRequested += on =>
+        {
+            if (!on) _preview.CropMode = false;
+            else if (_timeline.SelectedOverlayId is { } oid) StartCrop(oid);
+        };
+        _preview.CropModeChanged += (_, _) => _overlayProps.SetCropMode(_preview.CropMode);
         _bin.IsAudio = id => _session.Project.FindMedia(id) is { IsAudioOnly: true };
         _bin.InsertAtPlayheadRequested += InsertAtPlayhead;
         _bin.AddOverlayRequested += AddOverlayAtPlayhead;
@@ -536,9 +542,13 @@ public sealed class MainForm : Form
         if (_preview.IsEditingText || FocusedControl() is TextBoxBase or UpDownBase or ComboBox)
             return base.ProcessCmdKey(ref msg, keyData);
 
+        // Crop mode in the preview: Enter or Esc finishes it (before Esc's usual "back to Select").
+        if (_preview.CropMode && keyData is Keys.Enter or Keys.Escape) { _preview.CropMode = false; return true; }
+
         switch (keyData)
         {
             case Keys.Space: _engine.TogglePlay(); return true;
+            case Keys.X: ToggleCrop(); return true;
             case Keys.K: _engine.Pause(); return true;
             case Keys.L: _engine.Play(); return true;
             case Keys.J: _engine.Seek(_engine.Position - TimeSpan.FromSeconds(1)); return true;
@@ -937,6 +947,7 @@ public sealed class MainForm : Form
         })
             place.DropDownItems.Add(label, null, (_, _) => { _session.Execute(p => TimelineOps.PlaceOverlay(p, overlayId, pos)); ShowOverlayUnderPlayhead(overlayId); });
         menu.Items.Add(place);
+        menu.Items.Add("Crop in preview (X)", null, (_, _) => StartCrop(overlayId));
         menu.Items.Add(new ToolStripMenuItem("Move up a track", null, (_, _) => _session.Execute(p => TimelineOps.MoveOverlay(p, overlayId, o.Start, o.Track + 1)))
         {
             Enabled = o.Track < TimelineOps.MaxOverlayTracks,
@@ -963,6 +974,25 @@ public sealed class MainForm : Form
     }
 
     /// <summary>Overlay edits only show if the playhead is on it: if it isn't, jump to its start.</summary>
+    /// <summary>X: crop the selected overlay in the preview, or finish cropping.</summary>
+    void ToggleCrop()
+    {
+        if (_preview.CropMode) _preview.CropMode = false;
+        else if (_timeline.SelectedOverlayId is { } oid) StartCrop(oid);
+        else _statusText.Text = "Select an overlay (V2, V3…) to crop it: X, or double-click it in the preview";
+    }
+
+    /// <summary>Select an overlay, bring it on screen and put the preview into crop mode for it.</summary>
+    void StartCrop(Guid overlayId)
+    {
+        if (_session.Project.FindOverlay(overlayId) is null) return;
+        if (_timeline.SelectedOverlayId != overlayId) _timeline.SelectOverlay(overlayId);
+        ShowOverlayUnderPlayhead(overlayId);
+        _engine.Pause();
+        _preview.CropMode = true;
+        _preview.Focus();
+    }
+
     void ShowOverlayUnderPlayhead(Guid overlayId)
     {
         if (_session.Project.FindOverlay(overlayId) is not { } o) return;
