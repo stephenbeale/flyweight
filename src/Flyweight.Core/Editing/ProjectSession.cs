@@ -120,6 +120,20 @@ public sealed class ProjectSession
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>
+    /// "Save a copy": write the project to <paramref name="path"/> but keep working on the file that's open. The open
+    /// file, its path and the unsaved-changes flag stay as they were, and so does the undo history.
+    /// </summary>
+    public void SaveCopy(string path)
+    {
+        if (FilePath is { } open && string.Equals(Path.GetFullPath(open), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
+        {
+            Save(path); // a "copy" over the open file is just Save
+            return;
+        }
+        ProjectSerializer.Save(Project, path);
+    }
+
     /// <summary>Write a crash-recovery copy without touching the user's file or dirty flag.</summary>
     public void Autosave(string path) => ProjectSerializer.Save(Project, path);
 

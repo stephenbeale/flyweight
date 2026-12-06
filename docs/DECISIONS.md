@@ -646,3 +646,13 @@ Owner report: pressing Cancel did nothing and progress kept going.
   "Export cancelled." with the bar reset. X closes the form once stopped.
 - **Partial files:** the `.exporting.mp4` is auto-deleted on cancel (no moov atom, unplayable anyway). Whether to
   change that is an open owner decision (see ROADMAP 2026-12-05).
+
+### D50. Save a copy (2026-12-06)
+Owner: "let me also save a copy of project to new location?" ... "as a menu function".
+- **Save ▾ → Save a copy…** (under Save as…). Writes the project to a chosen place and keeps working on the open
+  file: path, unsaved-changes flag and undo history stay as they were (`ProjectSession.SaveCopy`). Save as, by
+  contrast, switches to the new file. Picking the open file itself is a normal Save.
+- Default name "<project> copy" beside the current project. The copy goes into Open recent, below the project you're
+  working on.
+- Only the project file is copied. It points at the same footage (absolute paths), and freeze-frame stills stay in the
+  original project's "Freeze frames" folder. Copying the footage too ("collect files") is a possible follow-up.
