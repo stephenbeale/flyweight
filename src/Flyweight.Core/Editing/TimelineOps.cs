@@ -168,6 +168,25 @@ public static class TimelineOps
     }
 
     /// <summary>
+    /// Freeze frame WITHOUT stopping the sound: put the still (the frame as it looks at <paramref name="t"/>, rendered at
+    /// the canvas size) full-frame on an overlay track for <paramref name="length"/>. The main clip and its audio play on
+    /// underneath, so nothing ripples and the voice-over carries on (owner, 2026-12-06). It goes on the lowest track above
+    /// every overlay it overlaps, so it covers them (the top track if all are taken). Null if <paramref name="t"/> is
+    /// outside the timeline.
+    /// </summary>
+    public static OverlayClip? AddFreezeOverlay(Project p, TimeSpan t, SourceMedia still, TimeSpan length)
+    {
+        if (!still.IsStill) throw new ArgumentException("Freeze frames must be still images.", nameof(still));
+        if (Locate(p, t) is null) return null;
+        var hold = Clamp(length, MinClipLength, still.Duration);
+        int below = p.Overlays.Where(o => o.Start < t + hold && t < o.End).Select(o => o.Track).DefaultIfEmpty(0).Max();
+        var o = AddOverlay(p, still, t, Math.Min(below + 1, MaxOverlayTracks));
+        o.Out = hold;
+        PlaceOverlay(p, o.Id, OverlayPosition.FullFrame);
+        return o;
+    }
+
+    /// <summary>
     /// Make room for a new clip at timeline time <paramref name="t"/> and return the index it should go in: the clip
     /// under <paramref name="t"/> is split there, unless <paramref name="t"/> is at (or within <see cref="MinClipLength"/>
     /// of) one of its ends, where no split is needed.

@@ -1135,13 +1135,34 @@ public sealed class MainForm : Form
             // Saved in the project's "Freeze frames" folder (owner, 2026-11-28), not hidden in AppData, so it travels
             // with the project. An unsaved project has no folder yet: next to the footage, as before.
             var folder = _session.FilePath is { } projectFile ? ProjectFolders.FreezeFramesDirectory(projectFile) : FrameExport.DefaultFolder(p);
-            var png = await _library.ExtractFrameAsync(media, hit.SourceTime, folder);
+            string png;
+            if (dlg.AsOverlay)
+            {
+                // An overlay sits on top of the clip's own zoom/crop/brightness, so grab the frame AS IT LOOKS, at the
+                // canvas size (no annotations: the live ones keep drawing on top of overlays).
+                Directory.CreateDirectory(folder);
+                png = FrameExport.Unique(Path.Combine(folder, $"{Path.GetFileNameWithoutExtension(media.OriginalPath)} freeze {FrameExport.Stamp(hit.SourceTime)}.png"));
+                var (w, h) = new ExportSettings { Resolution = p.OutputResolution }.SizeFor(p.Shape);
+                await FfmpegRunner.RunFfmpegAsync(FrameExport.BuildArgs(p, hit, w, h, png));
+                if (!File.Exists(png)) throw new FfmpegException("ffmpeg didn't write the frame.", "");
+            }
+            else png = await _library.ExtractFrameAsync(media, hit.SourceTime, folder);
             still = await _library.ProbeAsync(png);
         }
         catch (Exception ex)
         {
             MessageBox.Show(this, $"Couldn't grab that frame:\n\n{ex.Message}", "Freeze frame", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             UpdateStatus();
+            return;
+        }
+        if (dlg.AsOverlay)
+        {
+            OverlayClip? added = null;
+            _session.Execute(proj => added = TimelineOps.AddFreezeOverlay(proj, at, still, dlg.Length));
+            StartProxy(still);
+            UpdateStatus();
+            if (added is not null)
+                _statusText.Text = $"Frame held for {dlg.Length.TotalSeconds:0.#}s on overlay track V{added.Track + 1}; the sound carries on underneath (Ctrl+Z to undo)";
             return;
         }
         _session.Execute(proj => TimelineOps.InsertFreezeFrame(proj, at, still, dlg.Length, dlg.CopyAnnotations));
@@ -1182,12 +1203,14 @@ public sealed class MainForm : Form
         _engine.Pause();
         var at = _engine.Position;
         if (TimelineOps.Locate(_session.Project, at) is null) { _statusText.Text = "Move the playhead onto a clip first, then press M."; return; }
-        using var dlg = new ChapterTitleForm(MarkerOps.NextDefaultTitle(_session.Project), "Add chapter marker");
+        using var dlg = new ChapterTitleForm(MarkerOps.NextDefaultTitle(_session.Project, at), "Add chapter marker");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         Marker? added = null;
-        _session.Execute(p => added = MarkerOps.Add(p, at, dlg.ChapterTitle));
+        bool addsIntro = at >= TimeSpan.FromSeconds(1) && !MarkerOps.HasStartMarker(_session.Project);
+        _session.Execute(p => added = MarkerOps.AddChapter(p, at, dlg.ChapterTitle)); // + "Intro" at 0:00 if missing
         if (added is not null) { _timeline.SelectedMarkerId = added.Id; _timeline.Invalidate(); }
-        _statusText.Text = $"Chapter \"{added?.Title}\" added. Ctrl+Shift+C copies all chapters for YouTube.";
+        _statusText.Text = $"Chapter \"{added?.Title}\" added" + (addsIntro ? $", with \"{MarkerOps.IntroTitle}\" at 0:00 (YouTube chapters start there; double-click to rename)" : "") +
+                           ". Ctrl+Shift+C copies all chapters for YouTube.";
     }
 
     void RenameMarker(Guid id)
