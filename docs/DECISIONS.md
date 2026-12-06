@@ -646,3 +646,24 @@ Owner report: pressing Cancel did nothing and progress kept going.
   "Export cancelled." with the bar reset. X closes the form once stopped.
 - **Partial files:** the `.exporting.mp4` is auto-deleted on cancel (no moov atom, unplayable anyway). Whether to
   change that is an open owner decision (see ROADMAP 2026-12-05).
+
+### D49. Freeze frame can overlay instead of ripple (2026-12-06)
+Owner request: hold a picture while the voice-over keeps going. The freeze dialog offers "Insert" (as before: pauses
+video and sound, ripples later clips) or "Overlay on this clip": the frame sits full-frame on an overlay track for the
+chosen length and the clip's audio is untouched (`TimelineOps.AddFreezeOverlay`, one undo step). (PR #33, untested.)
+
+### D50. The 0:00 Intro chapter is a real, renameable marker (2026-12-06)
+YouTube needs the first chapter at 0:00. Adding the first chapter marker (M) now also adds an "Intro" marker at 0:00
+(`MarkerOps.AddChapter` / `EnsureIntro`), rather than faking it at export. It is an ordinary marker, so it can be
+renamed or deleted. `YouTubeChapters` moves a drifted "Intro" to 0:00 instead of listing two. (PR #33, untested.)
+
+### D51. Esc in a text box commits (2026-12-06)
+Enter now inserts a new line in on-preview text annotations, so it can no longer finish editing. Ctrl+Enter, Esc or
+clicking away finish. Esc keeps the text (it used to cancel), because losing typed text on Esc is worse than keeping
+it, and Esc is the natural "I'm done" key now that Enter is taken. (PR #35, untested.)
+
+### D52. Relink: auto-search near the project, plus a folder-wide Locate (2026-12-06)
+Renaming or moving a project folder broke every media path. On open, each missing file is looked for relative to the
+project file's current folder (`MediaRelink`). Anything still missing shows "Missing" in the bin with "Locate file...";
+relinking one file applies the same old-folder to new-folder mapping to the others (`TimelineOps.RelinkMedia`, one undo
+step). `MediaLibrary.AdoptCache` moves the cached proxies so relinked files are not re-optimised. (PR #37, untested.)

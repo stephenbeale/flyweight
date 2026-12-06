@@ -1,6 +1,45 @@
 # Roadmap & status
 
-_Last updated: 2026-12-05 (export size estimate + Cancel fix, PR open)_
+_Last updated: 2026-12-06 (session close: five untested feature PRs, one open playback bug)_
+
+### 2026-12-06 session close: five draft PRs, NONE tested in the app yet
+`main` is at d68d1c4 (includes #30 export size estimate). Everything below compiles and core tests pass (343 on the
+combined branch), but the owner said "test next time": **nothing has been run in the real app.** All PRs are drafts and
+unmerged. A local-only branch `test/combined-2026-12-06` merges all five so they can be built and tested together
+(do NOT push or merge it).
+
+| PR | Branch | What |
+|----|--------|------|
+| #33 | `feature/freeze-overlay-and-intro-chapter` | Freeze dialog: Insert, or "Overlay on this clip" (picture holds, clip audio keeps playing; `TimelineOps.AddFreezeOverlay`). First chapter (M) auto-adds an "Intro" marker at 0:00; `YouTubeChapters` moves a drifted Intro to 0:00. (D49, D50) |
+| #34 | `feature/easier-chapter-titles` | STACKED on #33 (targets its branch; retarget to main before deleting the parent). Double-click / F2 renames a chapter flag inline; right-click Rename / Edit all / Delete; Chapters... dialog is an editable list. |
+| #35 | `feature/enter-newline-in-text` | Enter = new line in on-preview text; Ctrl+Enter, Esc or click-away finishes; Esc now keeps the text. (D51) |
+| #36 | `feature/bin-show-in-explorer` | "Show in File Explorer" in the bin's right-click menu. |
+| #37 | `feature/relink-moved-media` | Missing media found relative to the project file's folder on open; bin shows "Missing" + "Locate file..." (relinks the whole old folder); `MediaLibrary.AdoptCache` moves proxies. New `MediaRelink`, `TimelineOps.RelinkMedia`. (D52) |
+
+Merge note: #36 and #37 both edit `MediaBinControl.cs` near "Remove from project" (menu items, fields). Trivial
+conflict; keep both sides in whichever merges second.
+
+**Test checklist for next session** (build `test/combined-2026-12-06`, or `main` after merges):
+1. F mid-clip, choose Overlay: the picture holds while the voice carries on.
+2. M after 0:00 in a project with no chapters: an Intro flag appears at 0:00.
+3. Double-click or F2 on a chapter flag renames it inline; right-click menu works; the Chapters... dialog is editable.
+4. Enter = new line in a text box; Ctrl+Enter / Esc finishes (text kept).
+5. Show in File Explorer from the bin.
+6. Rename a project folder, reopen the project: files are found. Locate file... relinks a whole folder.
+
+**OPEN BUG, next priority** (branch to use: `fix/speed-playback-resync-loop`, not started): sped-up clips (e.g. 1.5x)
+sound garbled in the PREVIEW only. Export is fine (ffmpeg `atempo`). Cause, from `%LOCALAPPDATA%\Flyweight\playback.log`:
+`PlaybackEngine.KeepVideoInStep` (`src/Flyweight.App/Playback/PlaybackEngine.cs`, ~line 439) loops on "drift resync"
+every 0.5 s. Each resync seek stalls VLC about 250 ms of real time, which at 1.5x is about 375 ms of footage. That
+exceeds `VideoDriftLimit` (250 ms), which is measured in SOURCE time and ignores speed, so the next check resyncs again.
+Proposed fix: measure the limit in real time (divide by speed); and if a resync happened within the last ~2 s and the
+drift is small, move the clock to the video instead of seeking again. Add a regression check if the logic can be
+extracted from the VLC-bound code.
+
+**Next steps (in order):**
+1. Owner tests the checklist above; fix findings on the relevant PR branch, then mark ready and merge (#33 before #34).
+2. Fix the speed-playback resync loop (above).
+3. Items from 2026-12-05 below still apply (export size / Cancel verification, partial-file decision).
 
 ### 2026-12-05: export size estimate + reliable Cancel (D47, D48), branch `feature/export-size-estimate`
 Done (PR open, not yet verified in the UI):
