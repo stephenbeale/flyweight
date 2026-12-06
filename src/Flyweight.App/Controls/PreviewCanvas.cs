@@ -964,6 +964,7 @@ public sealed class PreviewCanvas : Control
         _editor = new TextBox
         {
             Multiline = true,
+            AcceptsReturn = true, // Enter types a new line
             Text = a.Text.Replace("\n", Environment.NewLine),
             Font = font,
             ForeColor = ColorHex.Parse(a.StrokeColor, Color.White),
@@ -974,8 +975,11 @@ public sealed class PreviewCanvas : Control
         };
         _editor.KeyDown += (_, ke) =>
         {
-            if (ke.KeyCode == Keys.Enter && !ke.Shift) { ke.SuppressKeyPress = true; CommitTextEdit(); }
-            else if (ke.KeyCode == Keys.Escape) { ke.SuppressKeyPress = true; CancelTextEdit(); }
+            // Enter = a new line, like any text box (owner, 2026-12-06). Ctrl+Enter, Esc or clicking away finishes.
+            // Esc KEEPS the text: with Enter no longer finishing, it's the natural "done" key, and throwing away
+            // several typed lines on Esc would be a nasty surprise (the edit isn't in the undo history until committed).
+            if (ke.KeyCode == Keys.Enter && ke.Control) { ke.SuppressKeyPress = true; CommitTextEdit(); }
+            else if (ke.KeyCode == Keys.Escape) { ke.SuppressKeyPress = true; CommitTextEdit(); }
         };
         _editor.TextChanged += (_, _) =>
         {
@@ -989,6 +993,7 @@ public sealed class PreviewCanvas : Control
         Controls.Add(_editor);
         _editor.Focus();
         if (selectAll) _editor.SelectAll(); else _editor.SelectionStart = _editor.TextLength;
+        ShowNotice("Enter = new line · Ctrl+Enter, Esc or click away when done");
         Invalidate();
     }
 
@@ -1004,8 +1009,6 @@ public sealed class PreviewCanvas : Control
             else { p.FindAnnotation(id)!.Text = text; TimelineOps.SyncLinked(p, id); }
         });
     }
-
-    void CancelTextEdit() => CloseEditor();
 
     void CloseEditor()
     {
