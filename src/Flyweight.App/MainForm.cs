@@ -465,6 +465,7 @@ public sealed class MainForm : Form
         _bin.AddToTimelineRequested += AddToTimeline;
         _bin.InsertRequested += (ids, after) => InsertMedia(ids, CurrentClipId(), after);
         _bin.RemoveRequested += RemoveMedia;
+        _bin.LocateRequested += LocateMedia;
         _timeline.ClipMenuRequested += ShowClipMenu;
 
         DragEventHandler dragEnter = (_, e) => e.Effect = e.Data?.GetDataPresent(DataFormats.FileDrop) == true ? DragDropEffects.Copy : DragDropEffects.None;
@@ -1560,13 +1561,72 @@ public sealed class MainForm : Form
         }
         _engine.Pause();
         _session.Load(project, asRecovery ? null : path);
-        var missing = project.Media.Where(m => !File.Exists(m.OriginalPath)).Select(m => m.OriginalPath).ToList();
+        // The project's folder renamed or moved? Footage kept inside it is found again where the project is now.
+        int relinked = asRecovery ? 0 : RelinkNearProject(path);
+        var missing = _session.Project.Media.Where(m => !File.Exists(m.OriginalPath)).Select(m => m.OriginalPath).ToList();
         if (missing.Count > 0)
-            MessageBox.Show(this, "These source files are missing:\n\n" + string.Join("\n", missing), "Missing media",
-                MessageBoxButtons.OK, MessageBoxIcon.Warning);
-        foreach (var m in project.Media.Where(m => File.Exists(m.OriginalPath))) StartProxy(m); // instant if cached
+            MessageBox.Show(this,
+                (relinked > 0 ? $"Found {relinked} file{(relinked == 1 ? "" : "s")} in the project's new folder, but these are still missing:\n\n"
+                              : "These source files are missing:\n\n") +
+                string.Join("\n", missing) +
+                "\n\nRight-click one in Media and choose Locate file…: other missing files from the same folder are found too.",
+                "Missing media", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        else if (relinked > 0)
+            _statusText.Text = $"The project's folder has moved: found all {relinked} file{(relinked == 1 ? "" : "s")} in its new place. Save to keep the new locations.";
+        foreach (var m in _session.Project.Media.Where(m => File.Exists(m.OriginalPath))) StartProxy(m); // instant if cached
         _engine.Seek(TimeSpan.Zero);
         _timeline.ZoomToFit();
+    }
+
+    /// <summary>
+    /// Relink missing files found relative to the project file's folder (e.g. the folder was renamed). One undo step;
+    /// the project is then unsaved so the new paths are kept on Save. Returns how many were relinked.
+    /// </summary>
+    int RelinkNearProject(string projectPath)
+    {
+        if (Path.GetDirectoryName(Path.GetFullPath(projectPath)) is not { } folder) return 0;
+        var found = new Dictionary<Guid, string>();
+        foreach (var m in _session.Project.Media.Where(m => !File.Exists(m.OriginalPath)))
+            if (MediaRelink.FindNear(m.OriginalPath, folder, File.Exists) is { } now) found[m.Id] = now;
+        return ApplyRelinks(found);
+    }
+
+    /// <summary>"Locate file…" in Media: pick the file's new place; other missing files from the same old folder follow.</summary>
+    void LocateMedia(Guid mediaId)
+    {
+        if (_session.Project.FindMedia(mediaId) is not { } media) return;
+        var oldDir = Path.GetDirectoryName(media.OriginalPath);
+        using var dlg = new OpenFileDialog
+        {
+            Title = $"Where is {media.DisplayName} now?",
+            FileName = media.DisplayName,
+            InitialDirectory = _session.FilePath is { } pf ? Path.GetDirectoryName(pf) : Directory.Exists(oldDir) ? oldDir : null,
+            Filter = $"{media.DisplayName}|{media.DisplayName}|All files|*.*",
+        };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+        var found = new Dictionary<Guid, string> { [mediaId] = dlg.FileName };
+        if (MediaRelink.FolderChange(media.OriginalPath, dlg.FileName) is { } change)
+            foreach (var m in _session.Project.Media.Where(m => m.Id != mediaId && !File.Exists(m.OriginalPath)))
+                if (MediaRelink.Apply(change, m.OriginalPath) is { } now && File.Exists(now)) found[m.Id] = now;
+        int n = ApplyRelinks(found);
+        int still = _session.Project.Media.Count(m => !File.Exists(m.OriginalPath));
+        _statusText.Text = (n <= 1 ? $"Relinked {media.DisplayName}" : $"Relinked {media.DisplayName} and {n - 1} other file{(n == 2 ? "" : "s")} from the same folder") +
+                           (still > 0 ? $". {still} still missing." : ".") + " (Ctrl+Z to undo)";
+    }
+
+    /// <summary>Point media at new paths in one undo step, carry their cached proxies over, and (re)start their proxies.</summary>
+    int ApplyRelinks(IReadOnlyDictionary<Guid, string> found)
+    {
+        if (found.Count == 0) return 0;
+        foreach (var (id, now) in found)
+            if (_session.Project.FindMedia(id) is { } m) _library.AdoptCache(m.OriginalPath, now);
+        int n = 0;
+        _session.Execute(p => n = TimelineOps.RelinkMedia(p, found));
+        foreach (var id in found.Keys)
+            if (_session.Project.FindMedia(id) is { } m && File.Exists(m.OriginalPath)) StartProxy(m);
+        _engine.Refresh();
+        return n;
     }
 
     bool SaveProject(bool saveAs, string? title = null)
