@@ -1,6 +1,13 @@
 # Roadmap & status
 
-_Last updated: 2026-12-05 (export size estimate + Cancel fix, PR open)_
+_Last updated: 2026-12-06 (overlay crop mode, branch `feature/overlay-crop-mode`)_
+
+### 2026-12-06: crop mode for overlays (D49), branch `feature/overlay-crop-mode`
+- X / double-click / right-click → "Crop in preview" / Properties → Crop button: every handle crops (corners crop two
+  edges), dragging inside slides the picture under the box, the cut-off parts show dimmed. Enter/Esc/X to finish.
+- New Core: `OverlayLayout.PictureRect`, `TimelineOps.SlideOverlayCrop` (+5 tests in `MultiTrackTests`; 339/339 pass).
+- Waiting on owner: try it in the app (the dimmed surround, the corner brackets, sliding a cropped image).
+- Follow-up idea: the same crop mode for main clips (they crop via sliders only).
 
 ### 2026-12-05: export size estimate + reliable Cancel (D47, D48), branch `feature/export-size-estimate`
 Done (PR open, not yet verified in the UI):

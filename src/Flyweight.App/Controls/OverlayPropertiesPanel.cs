@@ -34,6 +34,7 @@ public sealed class OverlayPropertiesPanel : PropertySheet
     readonly Slider _cropR = new(0, (int)(ClipLook.MaxCropEach * 100), "%");
     readonly Slider _cropT = new(0, (int)(ClipLook.MaxCropEach * 100), "%");
     readonly Slider _cropB = new(0, (int)(ClipLook.MaxCropEach * 100), "%");
+    readonly Theme.RoundButton _cropButton = new() { Text = "Crop in preview  (X)", Width = 170, Height = 32 };
     readonly Slider _volume = new(0, (int)(TimelineOps.MaxClipVolume * 100), "%");
     readonly Theme.ToggleSwitch _muted = new() { Text = "Muted", Tip = "Mute (Shift+M)" };
     readonly Label _note = new()
@@ -44,13 +45,27 @@ public sealed class OverlayPropertiesPanel : PropertySheet
     readonly Label _cropNote = new()
     {
         ForeColor = Color.Gray, AutoSize = true, Margin = new Padding(0, 4, 0, 2),
-        Text = "Easier in the preview: drag the white bars on its edges to crop, the corners to resize, the middle to move. " +
-               "Scroll over it to zoom in.",
+        Text = "Or crop in the preview: press X or double-click the overlay, drag any edge or corner, then press Enter. " +
+               "(Outside crop mode the edges crop and the corners resize.) Scroll over it to zoom in.",
     };
     bool _loading;
 
     /// <summary>An edit for the selected overlay (a TimelineOps call), and how it should reach the undo stack.</summary>
     public event Action<Action<Project, Guid>, StyleEditPhase>? Edit;
+
+    /// <summary>The Crop button: turn crop mode in the preview on (true) or off.</summary>
+    public event Action<bool>? CropModeRequested;
+
+    bool _cropOn;
+
+    /// <summary>Keep the Crop button in step with the preview's crop mode.</summary>
+    public void SetCropMode(bool on)
+    {
+        _cropOn = on;
+        _cropButton.Text = on ? "Done cropping  (Enter)" : "Crop in preview  (X)";
+        _cropButton.Primary = on;
+        _cropButton.Invalidate();
+    }
 
     public OverlayPropertiesPanel() : base("overlay")
     {
@@ -66,6 +81,7 @@ public sealed class OverlayPropertiesPanel : PropertySheet
         Row("Across", _x);
         Row("Down", _y);
         Group("Crop");
+        Span(_cropButton);
         Row("Left", _cropL);
         Row("Right", _cropR);
         Row("Top", _cropT);
@@ -96,6 +112,7 @@ public sealed class OverlayPropertiesPanel : PropertySheet
         Crop(_cropR, CropSide.Right);
         Crop(_cropT, CropSide.Top);
         Crop(_cropB, CropSide.Bottom);
+        _cropButton.Click += (_, _) => CropModeRequested?.Invoke(!_cropOn);
         _zoom.Changed += (v, phase) => { if (!_loading) Edit?.Invoke((p, id) => TimelineOps.SetOverlayZoom(p, id, v / 100.0), phase); };
         _panX.Changed += (v, phase) => { if (!_loading) Edit?.Invoke((p, id) => TimelineOps.SetOverlayPan(p, id, v / 100.0, null), phase); };
         _panY.Changed += (v, phase) => { if (!_loading) Edit?.Invoke((p, id) => TimelineOps.SetOverlayPan(p, id, null, v / 100.0), phase); };

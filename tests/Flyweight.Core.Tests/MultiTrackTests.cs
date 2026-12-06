@@ -683,6 +683,90 @@ public class MultiTrackTests
         Assert.Equal(0, o.CropLeft, 6);
     }
 
+    [Theory]
+    [InlineData(1.0)]
+    [InlineData(2.0)]
+    public void PictureRect_is_the_whole_source_lined_up_with_the_box(double zoom)
+    {
+        var p = new Project();
+        var cam = Video("cam.mp4", 10);
+        var o = TimelineOps.AddOverlay(p, cam, S(0));
+        TimelineOps.SetOverlayLayout(p, o.Id, 0.5, 0.5, 0.4);
+        TimelineOps.SetOverlayZoom(p, o.Id, zoom);
+        TimelineOps.TrimOverlayEdge(p, o.Id, CropSide.Left, 0.4);
+        TimelineOps.TrimOverlayEdge(p, o.Id, CropSide.Bottom, 0.55);
+
+        var (px, py, pw, ph) = OverlayLayout.PictureRect(o, cam, Landscape);
+        // Every source point the box shows lands where the whole picture's rectangle says it does.
+        foreach (var (u, v) in new[] { (0.5, 0.5), (0.45, 0.4), (0.6, 0.3) })
+            if (ScreenOf(o, cam, u, v) is { } s)
+            {
+                Assert.Equal(px + u * pw, s.X, 6);
+                Assert.Equal(py + v * ph, s.Y, 6);
+            }
+        Assert.Equal(0.4 * zoom, pw, 6); // the uncropped width, magnified by the zoom
+        Assert.Equal(16.0 / 9 / Landscape, pw / ph, 6); // keeps the source's shape (16:9 source on a 16:9 canvas)
+    }
+
+    [Fact]
+    public void PictureRect_of_an_uncropped_unzoomed_overlay_is_its_box()
+    {
+        var p = new Project();
+        var cam = Video("cam.mp4", 10, 1080, 1920);
+        var o = TimelineOps.AddOverlay(p, cam, S(0));
+        var box = OverlayLayout.Rect(o, cam, Landscape);
+        var pic = OverlayLayout.PictureRect(o, cam, Landscape);
+        Assert.Equal(box.X, pic.X, 9);
+        Assert.Equal(box.Y, pic.Y, 9);
+        Assert.Equal(box.W, pic.W, 9);
+        Assert.Equal(box.H, pic.H, 9);
+    }
+
+    [Fact]
+    public void SlideOverlayCrop_moves_the_picture_under_a_box_that_stays_put()
+    {
+        var p = new Project();
+        var cam = Video("cam.mp4", 10);
+        var o = TimelineOps.AddOverlay(p, cam, S(0));
+        TimelineOps.SetOverlayLayout(p, o.Id, 0.5, 0.5, 0.4);
+        TimelineOps.TrimOverlayEdge(p, o.Id, CropSide.Left, 0.4);  // crop 25% off the left
+        TimelineOps.TrimOverlayEdge(p, o.Id, CropSide.Top, 0.45);
+        var box = OverlayLayout.Rect(o, cam, Landscape);
+        var pic = OverlayLayout.PictureRect(o, cam, Landscape);
+
+        TimelineOps.SlideOverlayCrop(p, o.Id, -0.1, -0.05); // show more of the left and of the top
+
+        Assert.Equal(box, OverlayLayout.Rect(o, cam, Landscape));
+        var moved = OverlayLayout.PictureRect(o, cam, Landscape);
+        Assert.Equal(pic.X + 0.1 * pic.W, moved.X, 6); // the picture slid right under the box
+        Assert.Equal(pic.Y + 0.05 * pic.H, moved.Y, 6); // and down
+        Assert.Equal(0.15, o.CropLeft, 6);
+        Assert.Equal(0.10, o.CropRight, 6);
+    }
+
+    [Fact]
+    public void SlideOverlayCrop_stops_at_the_edge_of_the_picture_and_the_crop_limit()
+    {
+        var p = new Project();
+        var cam = Video("cam.mp4", 10);
+        var o = TimelineOps.AddOverlay(p, cam, S(0));
+        TimelineOps.SetOverlayCrop(p, o.Id, CropSide.Left, 0.2);
+        TimelineOps.SetOverlayCrop(p, o.Id, CropSide.Top, 0.4);
+        TimelineOps.SetOverlayCrop(p, o.Id, CropSide.Bottom, 0.1);
+
+        TimelineOps.SlideOverlayCrop(p, o.Id, -5, 5);   // can't show past the source's left edge or bottom limit
+        Assert.Equal((0.0, 0.2), (o.CropLeft, o.CropRight));
+        Assert.Equal(0.45, o.CropTop, 9);               // top crop can't pass 45%
+        Assert.Equal(0.05, o.CropBottom, 9);
+
+        var before = (o.CropLeft, o.CropTop, o.CropRight, o.CropBottom);
+        var q = new Project();
+        var plain = TimelineOps.AddOverlay(q, cam, S(0));
+        TimelineOps.SlideOverlayCrop(q, plain.Id, 0.3, -0.3); // nothing cropped: nothing to slide
+        Assert.Equal((0.0, 0.0, 0.0, 0.0), (plain.CropLeft, plain.CropTop, plain.CropRight, plain.CropBottom));
+        Assert.Equal(before, (o.CropLeft, o.CropTop, o.CropRight, o.CropBottom));
+    }
+
     [Fact]
     public void Crop_is_clamped_and_full_frame_fills_with_the_cropped_picture()
     {

@@ -76,6 +76,19 @@ public static class OverlayLayout
         return (cx + px * (1 - s) * cw, cy + py * (1 - s) * ch, s * cw, s * ch);
     }
 
+    /// <summary>
+    /// Where the WHOLE source picture would sit on the canvas with the crop undone (zoom and size kept), as fractions
+    /// of the canvas. The box (<see cref="Rect"/>) is the part of it that shows. Crop mode in the preview draws the
+    /// rest dimmed, so you can see what you're cutting off.
+    /// </summary>
+    public static (double X, double Y, double W, double H) PictureRect(OverlayClip o, SourceMedia? m, double canvasAspect)
+    {
+        var (bx, by, bw, bh) = Rect(o, m, canvasAspect);
+        var (sx, sy, sw, sh) = CropRect(o);
+        double w = bw / sw, h = bh / sh;
+        return (bx - sx * w, by - sy * h, w, h);
+    }
+
     /// <summary>ffmpeg crop of the source (empty when it shows whole). Runs before the scale, so it stays sharp.</summary>
     public static string CropFilter(OverlayClip o)
     {

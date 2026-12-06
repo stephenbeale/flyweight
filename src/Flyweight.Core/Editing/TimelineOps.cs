@@ -1045,6 +1045,23 @@ public static class TimelineOps
         return new Trim(ClipLook.CleanCrop(c0), ClipLook.CleanCrop(1 - c0 - cs), pan, nb0 + nbs / 2, nb0, nb0 + nbs);
     }
 
+    /// <summary>
+    /// Crop mode, dragging inside the box: the box stays where it is and the same size, and the picture slides under
+    /// it. The crop moves across the source by <paramref name="dx"/>, <paramref name="dy"/> (fractions of the source;
+    /// positive = show more of the right / bottom), stopping where a side would go below 0 or past the crop limit.
+    /// </summary>
+    public static void SlideOverlayCrop(Project p, Guid overlayId, double dx, double dy)
+    {
+        if (p.FindOverlay(overlayId) is not { } o || !double.IsFinite(dx) || !double.IsFinite(dy)) return;
+        const double max = ClipLook.MaxCropEach;
+        double l = ClipLook.CleanCrop(o.CropLeft), r = ClipLook.CleanCrop(o.CropRight);
+        double t = ClipLook.CleanCrop(o.CropTop), b = ClipLook.CleanCrop(o.CropBottom);
+        dx = Math.Clamp(dx, Math.Max(-l, r - max), Math.Min(r, max - l));
+        dy = Math.Clamp(dy, Math.Max(-t, b - max), Math.Min(b, max - t));
+        o.CropLeft = l + dx; o.CropRight = r - dx;
+        o.CropTop = t + dy; o.CropBottom = b - dy;
+    }
+
     public static void ResetOverlayCrop(Project p, Guid overlayId)
     {
         if (p.FindOverlay(overlayId) is { } o) o.CropLeft = o.CropTop = o.CropRight = o.CropBottom = 0;

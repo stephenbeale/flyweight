@@ -32,7 +32,7 @@ public sealed class PreviewCanvas : Control
     Image? _standIn;
 
     // Drag state
-    enum DragMode { None, Create, Move, Handle1, Handle2, Corner12, Corner21, MoveOverlay, CropOverlay, ResizeOverlay, Reframe }
+    enum DragMode { None, Create, Move, Handle1, Handle2, Corner12, Corner21, MoveOverlay, CropOverlay, ResizeOverlay, SlideCrop, Reframe }
     DragMode _drag;
     (Guid Id, double X, double Y) _overlayOrigin;
 
@@ -42,6 +42,9 @@ public sealed class PreviewCanvas : Control
     // At the start of a resize drag: the overlay's box (canvas fractions) and the kept width of its source.
     RectangleF _gripBox;
     double _gripCropW;
+    // Crop mode, sliding the picture under the box: where the drag started and the crop's left/top then.
+    (double Left, double Top) _slideOrigin;
+    bool _cropMode;
     PointF _dragStartNorm;
     Annotation? _dragOrigin;      // copy of the annotation before the drag
     Annotation? _creating;        // ghost shown while drawing a new shape
@@ -69,7 +72,38 @@ public sealed class PreviewCanvas : Control
     public Guid? SelectedAnnotationId { get; private set; }
 
     /// <summary>The overlay selected on the timeline (MainForm keeps it in step): drawn with a dashed outline.</summary>
-    public Guid? SelectedOverlayId { get; set; }
+    public Guid? SelectedOverlayId
+    {
+        get => _selectedOverlayId;
+        set
+        {
+            if (_selectedOverlayId == value) return;
+            _selectedOverlayId = value;
+            CropMode = false; // crop mode belongs to one overlay
+        }
+    }
+    Guid? _selectedOverlayId;
+
+    /// <summary>
+    /// Crop mode for the selected overlay: every handle crops (corners crop two edges), the cut-off picture shows
+    /// dimmed, and dragging inside the box slides the picture under it. Off again with Enter/Esc/X or a click elsewhere.
+    /// </summary>
+    public bool CropMode
+    {
+        get => _cropMode;
+        set
+        {
+            value &= SelectedOverlayId is not null;
+            if (_cropMode == value) return;
+            _cropMode = value;
+            if (value) ShowNotice("Crop: drag the edges or corners, drag inside to move the picture. Enter when done.");
+            else if (_notice?.StartsWith("Crop:") == true) { _notice = null; _noticeTimer.Stop(); }
+            CropModeChanged?.Invoke(this, EventArgs.Empty);
+            Invalidate();
+        }
+    }
+
+    public event EventHandler? CropModeChanged;
 
     /// <summary>An overlay was clicked in the picture (null = clicked off every overlay and annotation).</summary>
     public event Action<Guid?>? OverlayClicked;
@@ -81,7 +115,7 @@ public sealed class PreviewCanvas : Control
     public Tool Tool
     {
         get => _tool;
-        set { _tool = value; Cursor = value == Tool.Select ? Cursors.Default : Cursors.Cross; ToolChanged?.Invoke(this, EventArgs.Empty); }
+        set { _tool = value; if (value != Tool.Select) CropMode = false; Cursor = value == Tool.Select ? Cursors.Default : Cursors.Cross; ToolChanged?.Invoke(this, EventArgs.Empty); }
     }
 
     public void Bind(ProjectSession session, PlaybackEngine engine, MediaLibrary library)
@@ -191,7 +225,7 @@ public sealed class PreviewCanvas : Control
 
         g.SetClip(canvas);
         // Overlay tracks (picture-in-picture / cutaways) over the main picture, under the annotations (as in the export).
-        _engine.Overlays.Draw(g, canvas, _session.Project, _engine.Position, SelectedOverlayId, Font);
+        _engine.Overlays.Draw(g, canvas, _session.Project, _engine.Position, SelectedOverlayId, Font, CropMode && SelectedOverlayNow() is not null);
         foreach (var a in TimelineOps.VisibleAt(_session.Project, _engine.Position))
         {
             if (a.Id == _editingId) continue; // the inline editor is showing it
@@ -658,7 +692,7 @@ public sealed class PreviewCanvas : Control
     {
         if (SelectedOverlayNow() is not { } o) return Grip.None;
         var r = OverlayLanePlayer.Dest(CanvasRect, o, _session.Project.FindMedia(o.SourceId));
-        const float edge = 7;
+        float edge = CropMode ? 10 : 7; // crop handles sit just outside the box, so reach a little further
         bool nearL = Math.Abs(pt.X - r.Left) <= edge, nearR = Math.Abs(pt.X - r.Right) <= edge;
         bool nearT = Math.Abs(pt.Y - r.Top) <= edge, nearB = Math.Abs(pt.Y - r.Bottom) <= edge;
         bool inX = pt.X >= r.Left - edge && pt.X <= r.Right + edge, inY = pt.Y >= r.Top - edge && pt.Y <= r.Bottom + edge;
@@ -691,7 +725,8 @@ public sealed class PreviewCanvas : Control
         _gripCropW = ClipLook.CropBox(o.CropLeft, o.CropTop, o.CropRight, o.CropBottom).W;
         _grip = grip;
         _overlayOrigin = (o.Id, o.X, o.Y);
-        _drag = grip is Grip.Left or Grip.Top or Grip.Right or Grip.Bottom ? DragMode.CropOverlay : DragMode.ResizeOverlay;
+        // Normally edges crop and corners resize; in crop mode everything crops.
+        _drag = CropMode || grip is Grip.Left or Grip.Top or Grip.Right or Grip.Bottom ? DragMode.CropOverlay : DragMode.ResizeOverlay;
         _session.BeginEdit();
     }
 
@@ -706,15 +741,24 @@ public sealed class PreviewCanvas : Control
         var id = _overlayOrigin.Id;
         if (_drag == DragMode.CropOverlay)
         {
-            // The edge goes where the pointer is; the picture (even zoomed) stays put.
-            var (side, edge) = _grip switch
+            // The edge (a corner: both its edges) goes where the pointer is; the picture (even zoomed) stays put.
+            CropSide? across = _grip switch
             {
-                Grip.Left => (CropSide.Left, mx),
-                Grip.Right => (CropSide.Right, mx),
-                Grip.Top => (CropSide.Top, my),
-                _ => (CropSide.Bottom, my),
+                Grip.Left or Grip.TopLeft or Grip.BottomLeft => CropSide.Left,
+                Grip.Right or Grip.TopRight or Grip.BottomRight => CropSide.Right,
+                _ => null,
             };
-            _session.Preview(p => TimelineOps.TrimOverlayEdge(p, id, side, edge));
+            CropSide? down = _grip switch
+            {
+                Grip.Top or Grip.TopLeft or Grip.TopRight => CropSide.Top,
+                Grip.Bottom or Grip.BottomLeft or Grip.BottomRight => CropSide.Bottom,
+                _ => null,
+            };
+            _session.Preview(p =>
+            {
+                if (across is { } a) TimelineOps.TrimOverlayEdge(p, id, a, mx);
+                if (down is { } d) TimelineOps.TrimOverlayEdge(p, id, d, my);
+            });
             return;
         }
 
@@ -767,6 +811,23 @@ public sealed class PreviewCanvas : Control
                 BeginTextEdit(created.Id, selectAll: true);
             }
             return;
+        }
+
+        // Crop mode: the overlay being cropped takes every click on it (even under an annotation); a click anywhere
+        // else ends crop mode and then does what it normally would.
+        if (CropMode)
+        {
+            if (OverlayGripAt(e.Location) is var cropGrip and not Grip.None) { Select(null); BeginOverlayGrip(cropGrip); return; }
+            if (SelectedOverlayNow() is { } co && OverlayLanePlayer.Dest(canvas, co, _session.Project.FindMedia(co.SourceId)).Contains(e.Location))
+            {
+                Select(null);
+                _drag = DragMode.SlideCrop;
+                _overlayOrigin = (co.Id, co.X, co.Y);
+                _slideOrigin = (co.CropLeft, co.CropTop);
+                _session.BeginEdit();
+                return;
+            }
+            CropMode = false;
         }
 
         // Select tool: handles of the current selection first, then topmost annotation.
@@ -834,7 +895,14 @@ public sealed class PreviewCanvas : Control
 
         if (_drag == DragMode.None)
         {
-            if (_tool == Tool.Select)
+            if (_tool == Tool.Select && CropMode && SelectedOverlayNow() is { } co)
+            {
+                var cg = OverlayGripAt(e.Location);
+                Cursor = cg != Grip.None ? GripCursor(cg)
+                    : OverlayLanePlayer.Dest(CanvasRect, co, _session.Project.FindMedia(co.SourceId)).Contains(e.Location) ? Cursors.SizeAll
+                    : Cursors.Default;
+            }
+            else if (_tool == Tool.Select)
             {
                 var grip = HandleCursorAt(e.Location) is null ? OverlayGripAt(e.Location) : Grip.None;
                 Cursor = HandleCursorAt(e.Location) ?? (grip != Grip.None ? GripCursor(grip) : null) ?? (TimelineOps.VisibleAt(_session.Project, _engine.Position)
@@ -872,6 +940,22 @@ public sealed class PreviewCanvas : Control
         if (_drag is DragMode.CropOverlay or DragMode.ResizeOverlay)
         {
             DragOverlayGrip(e.Location);
+            return;
+        }
+
+        if (_drag == DragMode.SlideCrop)
+        {
+            // The picture follows the pointer under the box: crop moves the opposite way, by the pointer's travel as
+            // a fraction of the WHOLE picture. Offsets are from the drag's start, so hitting a limit doesn't drift.
+            var sid = _overlayOrigin.Id;
+            if (_session.Project.FindOverlay(sid) is not { } so) return;
+            var c = CanvasRect;
+            var (_, _, pw, ph) = OverlayLayout.PictureRect(so, _session.Project.FindMedia(so.SourceId), Canvas.Aspect(_session.Project.Shape));
+            if (pw <= 0 || ph <= 0) return;
+            double wantX = -((e.X - c.X) / c.Width - _dragStartNorm.X) / pw;
+            double wantY = -((e.Y - c.Y) / c.Height - _dragStartNorm.Y) / ph;
+            double sdx = wantX - (so.CropLeft - _slideOrigin.Left), sdy = wantY - (so.CropTop - _slideOrigin.Top);
+            _session.Preview(p => TimelineOps.SlideOverlayCrop(p, sid, sdx, sdy));
             return;
         }
 
@@ -946,6 +1030,9 @@ public sealed class PreviewCanvas : Control
         base.OnMouseDoubleClick(e);
         if (Selected() is { Kind: AnnotationKind.Text } a && AnnotationRenderer.HitTest(a, CanvasRect, e.Location))
             BeginTextEdit(a.Id, selectAll: false);
+        // Double-click an overlay to crop it.
+        else if (!CropMode && _tool == Tool.Select && OverlayAt(e.Location) is { } ov && ov.Id == SelectedOverlayId)
+            CropMode = true;
     }
 
     static float Distance(PointF a, PointF b) => MathF.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
