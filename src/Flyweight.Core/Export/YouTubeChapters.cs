@@ -45,7 +45,15 @@ public static class YouTubeChapters
             else
                 chapters.Add((at, title));
         }
-        if (chapters[0].Time > TimeSpan.Zero) chapters.Insert(0, (TimeSpan.Zero, firstChapterTitle));
+        if (chapters[0].Time > TimeSpan.Zero)
+        {
+            // An "Intro" marker that has drifted off 0:00 (a clip went in before it) is still the first chapter:
+            // move it to 0:00 rather than list two intros.
+            if (string.Equals(chapters[0].Title, firstChapterTitle, StringComparison.OrdinalIgnoreCase))
+                chapters[0] = (TimeSpan.Zero, chapters[0].Title);
+            else
+                chapters.Insert(0, (TimeSpan.Zero, firstChapterTitle));
+        }
 
         var warnings = new List<string>();
         if (chapters.Count < MinChapters)
