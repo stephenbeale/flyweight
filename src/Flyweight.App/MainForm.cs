@@ -144,7 +144,7 @@ public sealed class MainForm : Form
             Btn("Fit", "Zoom timeline to fit (Ctrl+0)", () => _timeline.ZoomToFit()),
             new ToolStripSeparator(),
             Btn("Chapter", "Add a chapter marker at the playhead (M): they become the 0:00 timestamps in your YouTube description", AddMarker),
-            Btn("Chapters…", "See, copy or save your YouTube chapter timestamps (Ctrl+Shift+C copies)", ShowChapters),
+            Btn("Chapters…", "See, rename, copy or save your YouTube chapters (Ctrl+Shift+C copies). Double-click a chapter flag to rename it there", ShowChapters),
             new ToolStripSeparator(),
             Btn("Save frame", "Save the frame under the playhead as a PNG (with zoom, brightness and annotations) next to your footage (Ctrl+Shift+E). Right-click the preview for a YouTube thumbnail", () => _ = ExportFrameAsync(chooseLocation: false)),
             Btn("Export for YouTube…", "Export MP4 (Ctrl+E)", Export),
@@ -323,7 +323,8 @@ public sealed class MainForm : Form
                 : $"Selected {n} {(n == 1 ? "item" : "items")}: Del deletes (clips leave a gap), Shift+Del ripple deletes. Shift+drag adds more.";
         };
         _timeline.MarkerSelected += (_, _) => { if (_timeline.SelectedMarkerId is not null) _preview.Select(null); UpdatePropertyGrid(); };
-        _timeline.MarkerRenameRequested += (_, id) => RenameMarker(id);
+        _timeline.MarkerRenamed += (id, title) => _session.Execute(p => MarkerOps.Rename(p, id, title));
+        _timeline.MarkerMenuRequested += ShowMarkerMenu;
         _preview.SelectionChanged += (_, _) =>
         {
             if (_marqueeSelecting) { UpdatePropertyGrid(); return; } // the timeline's box selection stands as it is
@@ -533,7 +534,7 @@ public sealed class MainForm : Form
     {
         // Let text inputs (inline text editor, panel text/number/font boxes) have their keys. Only the
         // focused control itself counts: a swatch or slider keeping focus mustn't kill the shortcuts.
-        if (_preview.IsEditingText || FocusedControl() is TextBoxBase or UpDownBase or ComboBox)
+        if (_preview.IsEditingText || _timeline.IsEditingMarkerTitle || FocusedControl() is TextBoxBase or UpDownBase or ComboBox)
             return base.ProcessCmdKey(ref msg, keyData);
 
         switch (keyData)
@@ -559,6 +560,7 @@ public sealed class MainForm : Form
             case Keys.Control | Keys.Shift | Keys.C: CopyChapters(); return true;
             case Keys.Control | Keys.Shift | Keys.E: _ = ExportFrameAsync(chooseLocation: false); return true;
             case Keys.F: _ = FreezeFrameAsync(); return true;
+            case Keys.F2 when _timeline.SelectedMarkerId is { } renameId: RenameMarker(renameId); return true;
             case Keys.I: WithBinSelection(InsertAtPlayhead, "I"); return true;
             case Keys.O: WithBinSelection(AddOverlayAtPlayhead, "O"); return true;
             // Ctrl+M too: Windows turns it into Enter, which in the media bin re-added the selected file.
@@ -1213,18 +1215,37 @@ public sealed class MainForm : Form
                            ". Ctrl+Shift+C copies all chapters for YouTube.";
     }
 
+    /// <summary>Rename a chapter by typing straight into its flag on the ruler (double-click, F2 or its menu).</summary>
     void RenameMarker(Guid id)
     {
+        _engine.Pause();
+        _timeline.BeginMarkerRename(id);
+        _statusText.Text = "Type the chapter's title. Enter to keep it, Esc to cancel.";
+    }
+
+    void ShowMarkerMenu(Guid id, Point screen)
+    {
         if (_session.Project.FindMarker(id) is not { } m) return;
-        using var dlg = new ChapterTitleForm(m.Title, "Rename chapter");
-        if (dlg.ShowDialog(this) != DialogResult.OK || dlg.ChapterTitle.Length == 0) return;
-        _session.Execute(p => MarkerOps.Rename(p, id, dlg.ChapterTitle));
+        var menu = new ContextMenuStrip();
+        menu.Items.Add("Rename chapter… (F2)", null, (_, _) => RenameMarker(id));
+        menu.Items.Add("Edit all chapter titles…", null, (_, _) => ShowChapters());
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add($"Delete \"{m.Title}\"", null, (_, _) =>
+        {
+            _session.Execute(p => MarkerOps.Delete(p, id));
+            _timeline.SelectedMarkerId = null;
+            _timeline.Invalidate();
+        });
+        menu.Closed += (_, _) => BeginInvoke(menu.Dispose); // after the click has run
+        menu.Show(screen);
     }
 
     void ShowChapters()
     {
         _engine.Pause();
-        using var dlg = new ChaptersForm(_session.Project, _session.FilePath);
+        using var dlg = new ChaptersForm(() => _session.Project, _session.FilePath,
+            (id, title) => _session.Execute(p => MarkerOps.Rename(p, id, title)),
+            title => _session.Execute(p => { if (MarkerOps.EnsureIntro(p) is { } intro) MarkerOps.Rename(p, intro.Id, title); }));
         dlg.ShowDialog(this);
     }
 

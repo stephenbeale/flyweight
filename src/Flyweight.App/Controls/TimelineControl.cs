@@ -308,8 +308,11 @@ public sealed class TimelineControl : Control
 
     public event EventHandler? MarkerSelected;
 
-    /// <summary>Double-click on a marker flag: the form asks for a new title.</summary>
-    public event EventHandler<Guid>? MarkerRenameRequested;
+    /// <summary>A chapter title typed into the flag on the ruler (Enter or clicking away): marker id and new title.</summary>
+    public event Action<Guid, string>? MarkerRenamed;
+
+    /// <summary>Right-click on a marker flag (already selected): its id and screen position for a context menu.</summary>
+    public event Action<Guid, Point>? MarkerMenuRequested;
 
     public void Bind(ProjectSession session, MediaLibrary library, Func<TimeSpan> playhead)
     {
@@ -985,6 +988,12 @@ public sealed class TimelineControl : Control
         Focus();
         if (e.Button == MouseButtons.Right && _session is not null)
         {
+            if (MarkerAt(e.Location) is { } hitFlag)
+            {
+                SelectMarker(hitFlag.Marker.Id);
+                MarkerMenuRequested?.Invoke(hitFlag.Marker.Id, PointToScreen(e.Location));
+                return;
+            }
             if (e.Y < RulerH) return; // items scrolled up under the ruler can't be hit
             if (AudioHit(e.Location) is { } hitAudio)
             {
@@ -1385,7 +1394,55 @@ public sealed class TimelineControl : Control
     protected override void OnMouseDoubleClick(MouseEventArgs e)
     {
         base.OnMouseDoubleClick(e);
-        if (_session is not null && MarkerAt(e.Location) is { } hit) MarkerRenameRequested?.Invoke(this, hit.Marker.Id);
+        if (_session is not null && MarkerAt(e.Location) is { } hit) BeginMarkerRename(hit.Marker.Id);
+    }
+
+    // ---------------- Renaming a chapter right on its flag ----------------
+
+    TextBox? _titleEditor;
+
+    public bool IsEditingMarkerTitle => _titleEditor is not null;
+
+    /// <summary>
+    /// Type a chapter's new title straight into its flag on the ruler (double-click, F2, or Rename in its menu):
+    /// Enter or clicking away keeps it, Esc puts the old one back. Scrolls the flag into view first.
+    /// </summary>
+    public void BeginMarkerRename(Guid id)
+    {
+        if (_session?.Project.FindMarker(id) is not { } m || MarkerOps.TimelineTime(_session.Project, m) is not { } t) return;
+        EndMarkerRename(commit: true);
+        SelectMarker(id);
+        float x = X(t);
+        if (x < 0 || x > ClientSize.Width - 200) { _scrollX = Math.Max(0, _scrollX + x - ClientSize.Width * 0.2f); Invalidate(); }
+        var flag = MarkerFlag(m, t);
+        var ed = new TextBox
+        {
+            Text = m.Title, Font = Font, BorderStyle = BorderStyle.FixedSingle,
+            BackColor = Color.FromArgb(255, 236, 170), ForeColor = Color.Black, Tag = id,
+            Location = new Point((int)flag.X, 1), Width = Math.Max(220, (int)flag.Width + 60),
+        };
+        ed.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; EndMarkerRename(commit: true); }
+            else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; EndMarkerRename(commit: false); }
+        };
+        ed.LostFocus += (_, _) => EndMarkerRename(commit: true);
+        _titleEditor = ed;
+        Controls.Add(ed);
+        ed.Focus();
+        ed.SelectAll();
+    }
+
+    void EndMarkerRename(bool commit)
+    {
+        if (_titleEditor is not { Tag: Guid id } ed) return;
+        _titleEditor = null; // first, so LostFocus from the removal below doesn't come back in
+        var title = ed.Text.Trim();
+        Controls.Remove(ed);
+        ed.Dispose();
+        if (commit && title.Length > 0 && _session?.Project.FindMarker(id) is { } m && m.Title != title) MarkerRenamed?.Invoke(id, title);
+        Focus();
+        Invalidate();
     }
 
     void UpdateCursor(Point pt)
