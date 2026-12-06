@@ -16,6 +16,7 @@ public sealed class MediaBinControl : UserControl
     readonly Label _empty;
     readonly Dictionary<Guid, Bitmap> _thumbs = [];
     readonly Dictionary<Guid, CardInfo> _info = [];
+    readonly Dictionary<Guid, string> _paths = []; // original file of each item, for "Show in File Explorer"
     int _hot = -1;
 
     /// <summary>What a card shows besides the name (kept here: the ListViewItem only carries the media id).</summary>
@@ -100,6 +101,9 @@ public sealed class MediaBinControl : UserControl
         menu.Items.Add(new ToolStripSeparator());
         var toEnd = menu.Items.Add("Add to end of timeline", null, (_, _) => AddToTimelineRequested?.Invoke(Sel()));
         menu.Items.Add(new ToolStripSeparator());
+        var reveal = menu.Items.Add("Show in File Explorer", null, (_, _) => ShowInExplorer(Sel()));
+        reveal.ToolTipText = "Opens the folder with the original file selected";
+        menu.Items.Add(new ToolStripSeparator());
         var remove = menu.Items.Add("Remove from project (Del)", null, (_, _) => RemoveRequested?.Invoke(Sel()));
         menu.Opening += (_, e) =>
         {
@@ -116,6 +120,7 @@ public sealed class MediaBinControl : UserControl
             overlay.Text = $"Add{n} as overlay{(ids.Count == 1 ? "" : "s")} at playhead (O)";
             toEnd.Text = $"Add{n} to end of timeline";
             remove.Text = $"Remove{n} from project (Del)";
+            reveal.Enabled = ids.Any(id => _paths.TryGetValue(id, out var p) && Directory.Exists(Path.GetDirectoryName(p)));
         };
         _list.ContextMenuStrip = menu;
 
@@ -256,6 +261,7 @@ public sealed class MediaBinControl : UserControl
             var gone = (Guid)item.Tag!;
             _list.Items.Remove(item);
             _info.Remove(gone);
+            _paths.Remove(gone);
             if (_thumbs.Remove(gone, out var old)) old.Dispose();
         }
 
@@ -279,6 +285,7 @@ public sealed class MediaBinControl : UserControl
             double? progress = st.Status == ProxyStatus.Optimising ? st.Progress : st.Status == ProxyStatus.Queued ? 0 : null;
             var info = new CardInfo(kind, status, progress, st.Status == ProxyStatus.Failed);
             if (!_info.TryGetValue(m.Id, out var was) || was != info) { _info[m.Id] = info; _list.Invalidate(item.Bounds); }
+            _paths[m.Id] = m.OriginalPath;
             item.ToolTipText = st.Status == ProxyStatus.Failed ? $"{m.OriginalPath}\n\n{st.Error}" : m.OriginalPath;
             if (st.ThumbnailPath is { } tp && !_thumbs.ContainsKey(m.Id) && File.Exists(tp))
             {
@@ -291,5 +298,25 @@ public sealed class MediaBinControl : UserControl
         _list.EndUpdate();
         UpdateEmpty();
         FitTiles();
+    }
+
+    /// <summary>
+    /// Open File Explorer at the (first) selected file's folder with the file highlighted. If the file has gone
+    /// (moved or deleted) but its folder is still there, just open the folder.
+    /// </summary>
+    void ShowInExplorer(IReadOnlyList<Guid> ids)
+    {
+        var path = ids.Select(id => _paths.GetValueOrDefault(id)).FirstOrDefault(p => p is not null && File.Exists(p))
+                   ?? ids.Select(id => _paths.GetValueOrDefault(id)).FirstOrDefault(p => p is not null && Directory.Exists(Path.GetDirectoryName(p)));
+        if (path is null) return;
+        try
+        {
+            if (File.Exists(path)) System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\"");
+            else System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.GetDirectoryName(path)!) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(FindForm(), $"Couldn't open File Explorer:\n\n{ex.Message}", "Show in File Explorer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 }
