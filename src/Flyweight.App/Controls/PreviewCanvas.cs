@@ -135,7 +135,10 @@ public sealed class PreviewCanvas : Control
         if (_engine.HasFrame)
         {
             g.InterpolationMode = InterpolationMode.Bilinear;
-            var look = TimelineOps.Locate(_session.Project, _engine.Position)?.Clip;
+            var lookHit = TimelineOps.Locate(_session.Project, _engine.Position);
+            var look = lookHit?.Clip;
+            // The zoom at this moment: a zoom motion moves it frame by frame, as the export does (ClipLook.ZoomAt).
+            double zoomNow = lookHit is { } lh ? ClipLook.ZoomAt(lh.Clip, _engine.Position - lh.ClipStart) : 1;
             lock (_engine.FrameLock)
             {
                 Bitmap frame = _engine.Frame;
@@ -153,7 +156,7 @@ public sealed class PreviewCanvas : Control
                     _session.Project.FindMedia(look.SourceId) is { Width: > 0, Height: > 0 } cm)
                     frame = Masked(frame, cm, look);
                 if (look is not null && ClipLook.HasTone(look)) frame = Toned(frame, look);
-                if (look is null || !ClipLook.IsZoomed(look))
+                if (look is null || zoomNow <= 1.0005)
                 {
                     // Fast path, as before zoom existed: GDI+'s ImageAttributes draw is several times
                     // slower, which showed as lag when the window was maximised during playback.
@@ -161,7 +164,7 @@ public sealed class PreviewCanvas : Control
                 }
                 else
                 {
-                    var (x, y, w, h) = ClipLook.ViewRect(look);
+                    var (x, y, w, h) = ClipLook.ViewRect(look, zoomNow);
                     var src = new RectangleF((float)(x * frame.Width), (float)(y * frame.Height), (float)(w * frame.Width), (float)(h * frame.Height));
                     g.PixelOffsetMode = PixelOffsetMode.Half; // no half-pixel shift when drawing a zoomed part
                     using var attrs = new ImageAttributes();

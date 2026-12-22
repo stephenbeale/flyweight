@@ -166,7 +166,7 @@ Feather is crowded, and Jet loses the boxing link. Don't reopen unless the owner
 
 ### D25. Clip zoom and brightness/contrast: one set of maths for preview and export
 - **Model.** `Clip.Zoom` (1-4), `PanX`/`PanY` (0-1: where the zoomed view sits, 0.5 = centred), `Brightness` and
-  `Contrast` (-1 to +1). It is one static look per clip; animated zoom is not built. Old project files load as shot.
+  `Contrast` (-1 to +1). One look per clip; the zoom can move over time (D49). Old project files load as shot.
   Split halves and freeze frames copy the look. Edits go through `TimelineOps.SetClipZoom/Pan/Brightness/Contrast`.
 - **Shared maths (`Core/Media/ClipLook`)**, the same idea as the one annotation renderer (rule 5):
   - *Zoom* works on the fitted 16:9 canvas. `ViewRect` is the visible part. The preview draws that part of the proxy.
@@ -646,3 +646,29 @@ Owner report: pressing Cancel did nothing and progress kept going.
   "Export cancelled." with the bar reset. X closes the form once stopped.
 - **Partial files:** the `.exporting.mp4` is auto-deleted on cancel (no moov atom, unplayable anyway). Whether to
   change that is an open owner decision (see ROADMAP 2026-12-05).
+
+### D49. Zoom motion: one clip zooms from a start level to an end level over a set time (2026-12-21)
+Owner: "progressive zoom on a single clip ... so it either zooms or gives an idea of motion"; spec: "a time for it to
+zoom, start level, end zoom, and duration. Max being one whole clip, duration in seconds".
+- **Model.** `Clip.ZoomFrom` (start level, 1-4), `ZoomStartsAt` and `ZoomSeconds` (timeline seconds into the clip;
+  0 = no motion). The END level is the existing `Clip.Zoom`, so a clip with no motion is exactly D25. Pan stays
+  fixed: the zoom heads straight for the Left/right, Up/down point. Old files load with no motion.
+- **Curve.** `ClipLook.ZoomAt`: start level until `ZoomStartsAt`, smoothstep ease to the end level, then held. The
+  motion is at most the whole clip and is moved earlier if it would run past the end (`ClipLook.Motion`). Trimming
+  keeps the stored values, so trimming back out restores them.
+- **Setting the times.** The one being set wins, the other gives way: a later start shortens the motion, a longer
+  motion starts earlier. Clamping the start to what the duration left looked locked (owner, 2026-12-21).
+- **Export.** A static zoom crops (D25), but crop's size can't change per frame (and `scale` with `eval=frame` +
+  `crop` fails: crop clamps to the first frame's size). `ClipLook.AnimatedZoomFilter` instead scales the padded frame
+  to a working size (up to 2x the output, for sharpness), then runs `perspective` with `eval=frame` and per-frame
+  corner expressions (time = `in`/fps). It interpolates sub-pixel, so slow zooms don't shimmer. It costs about 1.5x
+  plain decoding at 1080p, and only on clips with motion.
+- **Preview** draws `ViewRect(clip, ZoomAt(now))`. **Save frame** and **freeze frames** use `ClipLook.AtMoment`,
+  that moment's zoom with no motion.
+- **Split** leaves ONE motion, on the half that has more of it, and the other half holds still at the level it meets
+  the cut with (no jump). Giving each half its part read as "it applies to all clips from the same file" (owner,
+  2026-12-21). Cost: a cut mid-motion makes the zoom shorter. A freeze frame is
+  different: it pauses the zoom, which carries on after it from the same level. Blurred bars are off for any clip zoomed at any point.
+- **UI.** A "Zoom motion" card in clip Properties: Start zoom, End zoom (the same value as Picture's Zoom), Starts at
+  (s), Duration (s), both capped at the clip's length. Right-click a clip > Add / Edit / Remove zoom motion leads there. The timeline
+  draws a purple block on the clip exactly where the zoom moves, and nothing for a fixed zoom.

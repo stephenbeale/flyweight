@@ -120,9 +120,22 @@ public sealed class Clip
 
     /// <summary>
     /// Punch-in zoom of the 16:9 picture: 1 = whole frame, up to <see cref="Media.ClipLook.MaxZoom"/>.
-    /// The same for the whole clip (no animation). Older project files load as 1. See <see cref="Media.ClipLook"/>.
+    /// The END level when the clip has a zoom motion (<see cref="ZoomSeconds"/> &gt; 0), else held for the whole clip.
+    /// Older project files load as 1. See <see cref="Media.ClipLook"/>.
     /// </summary>
     public double Zoom { get; set; } = 1.0;
+
+    /// <summary>Zoom motion: the level it starts at (held until <see cref="ZoomStartsAt"/>), 1–4. Older files load as 1.</summary>
+    public double ZoomFrom { get; set; } = 1.0;
+
+    /// <summary>Zoom motion: seconds into the clip (timeline time) when the zoom starts moving.</summary>
+    public double ZoomStartsAt { get; set; }
+
+    /// <summary>
+    /// Zoom motion: how long it takes (seconds) to go from <see cref="ZoomFrom"/> to <see cref="Zoom"/>; at most the
+    /// whole clip. 0 = no motion (older files). See <see cref="Media.ClipLook.ZoomAt"/>.
+    /// </summary>
+    public double ZoomSeconds { get; set; }
 
     /// <summary>Where the zoomed view sits left–right: 0 = left edge, 0.5 = centre, 1 = right edge.</summary>
     public double PanX { get; set; } = 0.5;

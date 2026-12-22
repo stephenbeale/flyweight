@@ -96,7 +96,11 @@ public static class TimelineOps
     /// start in; ones that straddle the cut are duplicated so each half keeps its part.
     /// Returns the new right-hand clip, or null if the cut is too close to an edge.
     /// </summary>
-    public static Clip? SplitAt(Project p, TimeSpan t)
+    public static Clip? SplitAt(Project p, TimeSpan t) => SplitAt(p, t, continueZoom: false);
+
+    /// <param name="continueZoom">A zoom motion running through the cut carries on in the right half from where the left
+    /// half stopped (a freeze frame pauses it), instead of staying on one half. See <see cref="SplitZoomMotion"/>.</param>
+    static Clip? SplitAt(Project p, TimeSpan t, bool continueZoom)
     {
         if (Locate(p, t) is not { } hit) return null;
         var left = hit.Clip;
@@ -105,6 +109,8 @@ public static class TimelineOps
 
         var right = new Clip { SourceId = left.SourceId, In = cut, Out = left.Out, Volume = left.Volume, Muted = left.Muted, Speed = left.Speed };
         CopyLook(left, right);
+        var cutAt = left.TimelineOffset(cut); // where the cut falls in the left half's own timeline time
+        SplitZoomMotion(left, right, cutAt, continueZoom);
         left.Out = cut;
         p.Timeline.Insert(hit.Index + 1, right);
 
@@ -144,12 +150,15 @@ public static class TimelineOps
         // What's on screen at the frozen moment, captured before the split below moves things around.
         var onScreen = copyAnnotations ? [.. VisibleAt(p, t).Select(a => a.Clone())] : new List<Annotation>();
 
-        int insertAt = OpenGapAt(p, t, hit);
+        // The grabbed frame is unzoomed and as shot: freeze it as it looked, mid zoom motion at that moment's zoom.
+        var look = ClipLook.AtMoment(hit.Clip, hit.Clip.TimelineOffset(hit.SourceTime));
+
+        int insertAt = OpenGapAt(p, t, hit, continueZoom: true);
 
         if (p.FindMedia(still.Id) is null) p.Media.Add(still);
         var hold = Clamp(length, MinClipLength, still.Duration);
         var clip = new Clip { SourceId = still.Id, In = TimeSpan.Zero, Out = hold };
-        CopyLook(hit.Clip, clip); // the grabbed frame is unzoomed and as shot: freeze it as it looked
+        CopyLook(look, clip);
         p.Timeline.Insert(insertAt, clip);
         InsertGapInTracks(p, ClipStart(p, insertAt), clip.Duration); // overlays and music after it wait for the freeze
 
@@ -172,11 +181,11 @@ public static class TimelineOps
     /// under <paramref name="t"/> is split there, unless <paramref name="t"/> is at (or within <see cref="MinClipLength"/>
     /// of) one of its ends, where no split is needed.
     /// </summary>
-    static int OpenGapAt(Project p, TimeSpan t, TimelineHit hit)
+    static int OpenGapAt(Project p, TimeSpan t, TimelineHit hit, bool continueZoom = false)
     {
         if (hit.SourceTime - hit.Clip.In < MinClipLength) return hit.Index;               // at the clip's start
         if (hit.Clip.Out - hit.SourceTime < MinClipLength) return hit.Index + 1;          // at its end
-        SplitAt(p, t);
+        SplitAt(p, t, continueZoom);
         return hit.Index + 1;
     }
 
@@ -874,6 +883,81 @@ public static class TimelineOps
         if (p.FindClip(clipId) is { } c) c.Zoom = double.IsFinite(zoom) ? Math.Clamp(zoom, 1, ClipLook.MaxZoom) : 1;
     }
 
+    /// <summary>
+    /// Zoom motion: the level it starts at (1–4), when it starts moving (seconds into the clip) and how long it takes
+    /// to reach the clip's <see cref="Clip.Zoom"/> (seconds; 0 = no motion). Null leaves a value alone. The time being
+    /// set wins and the other gives way: a later start shortens the motion, a longer motion starts earlier. (Clamping
+    /// the start to what the duration left made it look locked: at 0 for a whole-clip zoom.)
+    /// </summary>
+    public static void SetClipZoomMotion(Project p, Guid clipId, double? from, double? startsAt, double? seconds)
+    {
+        if (p.FindClip(clipId) is not { } c) return;
+        if (from is { } f) c.ZoomFrom = double.IsFinite(f) ? Math.Clamp(f, 1, ClipLook.MaxZoom) : 1;
+        if (startsAt is null && seconds is null) return;
+
+        double clip = c.Duration.TotalSeconds;
+        var (start, len) = ClipLook.Motion(c, c.Duration); // from what plays now, not values left over from a trim
+        if (seconds is { } d)
+        {
+            len = double.IsFinite(d) ? Math.Clamp(d, 0, clip) : 0;
+            start = Math.Min(start, clip - len);
+        }
+        if (startsAt is { } s)
+        {
+            start = double.IsFinite(s) ? Math.Clamp(s, 0, Math.Max(0, clip - MinZoomMotion)) : 0;
+            len = Math.Min(len, clip - start);
+        }
+        c.ZoomStartsAt = start;
+        c.ZoomSeconds = len;
+    }
+
+    /// <summary>The shortest motion a late start can squeeze it to (seconds): never to nothing, which would remove it.</summary>
+    public const double MinZoomMotion = 0.1;
+
+    /// <summary>
+    /// Give a clip a zoom motion to adjust from: whole frame to its zoom (2× if it has none) over 2 seconds, starting
+    /// <paramref name="at"/> into the clip, or earlier if that's too near the end.
+    /// </summary>
+    public static void AddZoomMotion(Project p, Guid clipId, TimeSpan at)
+    {
+        if (p.FindClip(clipId) is not { IsGap: false } c) return;
+        if (!ClipLook.IsZoomed(c)) c.Zoom = 2;
+        c.ZoomFrom = 1;
+        (c.ZoomStartsAt, c.ZoomSeconds) = (Math.Max(0, at.TotalSeconds), 2);
+        (c.ZoomStartsAt, c.ZoomSeconds) = ClipLook.Motion(c, c.Duration);
+    }
+
+    /// <summary>
+    /// Split a zoom motion at <paramref name="cutAt"/> (timeline time into <paramref name="left"/>, before the split).
+    /// It stays ONE motion, on the half that has more of it, running from the same start level to the same end level in
+    /// the time that half has. The other half holds still at the level it meets the cut with, so nothing jumps there.
+    /// With <paramref name="continueZoom"/>, a cut through the motion gives each half its own part of it instead.
+    /// </summary>
+    static void SplitZoomMotion(Clip left, Clip right, TimeSpan cutAt, bool continueZoom)
+    {
+        if (!ClipLook.IsAnimated(left)) return;
+        var (start, len) = ClipLook.Motion(left, left.Duration);
+        double cut = cutAt.TotalSeconds, inLeft = Math.Clamp(cut - start, 0, len), inRight = len - inLeft;
+        if (continueZoom && inLeft > 0 && inRight > 0)
+        {
+            left.Zoom = right.ZoomFrom = ClipLook.ZoomAt(left, cutAt);
+            (left.ZoomStartsAt, left.ZoomSeconds) = (start, inLeft);
+            (right.ZoomStartsAt, right.ZoomSeconds) = (0, inRight);
+        }
+        else if (inLeft >= inRight)
+        {
+            (left.ZoomStartsAt, left.ZoomSeconds) = (start, inLeft);
+            right.ZoomFrom = right.Zoom;
+            right.ZoomStartsAt = right.ZoomSeconds = 0;
+        }
+        else
+        {
+            (right.ZoomStartsAt, right.ZoomSeconds) = (Math.Max(0, start - cut), inRight);
+            left.Zoom = left.ZoomFrom;
+            left.ZoomStartsAt = left.ZoomSeconds = 0;
+        }
+    }
+
     /// <summary>Where the zoomed view sits: 0–1 each way, 0.5 = centred. Null leaves that axis alone.</summary>
     public static void SetClipPan(Project p, Guid clipId, double? panX, double? panY)
     {
@@ -916,6 +1000,9 @@ public static class TimelineOps
     static void CopyLook(Clip from, Clip to)
     {
         to.Zoom = from.Zoom;
+        to.ZoomFrom = from.ZoomFrom;
+        to.ZoomStartsAt = from.ZoomStartsAt;
+        to.ZoomSeconds = from.ZoomSeconds;
         to.PanX = from.PanX;
         to.PanY = from.PanY;
         to.Brightness = from.Brightness;

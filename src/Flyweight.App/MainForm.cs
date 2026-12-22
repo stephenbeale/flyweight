@@ -394,6 +394,9 @@ public sealed class MainForm : Form
                 LookSetting.CropRight => (p, id) => TimelineOps.SetClipCrop(p, id, CropSide.Right, v),
                 LookSetting.CropTop => (p, id) => TimelineOps.SetClipCrop(p, id, CropSide.Top, v),
                 LookSetting.CropBottom => (p, id) => TimelineOps.SetClipCrop(p, id, CropSide.Bottom, v),
+                LookSetting.ZoomFrom => (p, id) => TimelineOps.SetClipZoomMotion(p, id, v, null, null),
+                LookSetting.ZoomStartsAt => (p, id) => TimelineOps.SetClipZoomMotion(p, id, null, v, null),
+                LookSetting.ZoomSeconds => (p, id) => TimelineOps.SetClipZoomMotion(p, id, null, null, v),
                 _ => (p, id) => TimelineOps.SetClipContrast(p, id, v),
             };
             Action<Project> apply = p => { foreach (var id in clips) one(p, id); };
@@ -758,6 +761,22 @@ public sealed class MainForm : Form
         {
             ToolTipText = "Removes it and closes the gap: later clips, overlays and audio move up together, staying in sync.",
         });
+        if (clip is { IsGap: false })
+        {
+            menu.Items.Add(new ToolStripSeparator());
+            if (ClipLook.IsAnimated(clip))
+            {
+                menu.Items.Add("Edit zoom motion…", null, (_, _) => _clipProps.RevealZoomMotion());
+                menu.Items.Add("Remove zoom motion", null, (_, _) =>
+                    _session.Execute(p => TimelineOps.SetClipZoomMotion(p, clipId, null, null, 0)));
+            }
+            else
+                menu.Items.Add(new ToolStripMenuItem("Add zoom motion", null, (_, _) => AddZoomMotion(clipId))
+                {
+                    ToolTipText = "Zooms this clip smoothly, starting at the playhead (or the clip's start if the playhead is elsewhere). " +
+                                  "Set the levels and timing in Properties, under Zoom motion.",
+                });
+        }
         menu.Items.Add(new ToolStripSeparator());
         var mute = new ToolStripMenuItem("Mute clip (Shift+M)", null, (_, _) => ToggleMute(clipId))
         {
@@ -804,6 +823,16 @@ public sealed class MainForm : Form
             ToolTipText = "Fills the black bars around clips that aren't 16:9 with a blurred copy of the clip. Zoomed or cropped clips keep their own framing.",
         });
         menu.Show(screen);
+    }
+
+    void AddZoomMotion(Guid clipId)
+    {
+        var at = TimelineOps.Locate(_session.Project, _engine.Position) is { } hit && hit.Clip.Id == clipId
+            ? _engine.Position - hit.ClipStart : TimeSpan.Zero;
+        _session.Execute(p => TimelineOps.AddZoomMotion(p, clipId, at));
+        ShowClipUnderPlayhead(clipId);
+        _clipProps.RevealZoomMotion();
+        _statusText.Text = "Zoom motion added: the block on the clip shows when it moves (Ctrl+Z to undo)";
     }
 
     /// <summary>Run a bin command (I / O) on the files selected in the media bin.</summary>
