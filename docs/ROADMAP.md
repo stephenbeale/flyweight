@@ -1,6 +1,38 @@
 # Roadmap & status
 
-_Last updated: 2026-12-05 (export size estimate + Cancel fix, PR open)_
+_Last updated: 2026-12-22 (session close: zoom motion, PR #39 open)_
+
+### 2026-12-22 session close: zoom motion (D49), PR #39 open, branch `feature/zoom-transitions`
+**Done** (commit 8f7d5fc; design in D49; PR not merged):
+- A clip can zoom from a start level to an end level, starting at a set time and lasting a set duration (Properties,
+  "Zoom motion" card). Preview, export, Save frame and freeze frames follow it.
+- Fixed zoom timings looking locked (`Starts at` was limited by `Duration`): the value being changed now wins and the
+  other gives way.
+- Splitting mid-motion now leaves one motion, on the half that has more of it; the other half holds still at the matching
+  level. The old behaviour was the cause of the report "zoom applies to all clips from the same file". A freeze frame
+  pauses the motion, which then carries on.
+- A purple block on the timeline clip covers exactly where the zoom moves; nothing for a fixed zoom.
+- Clip right-click menu: "Add zoom motion", or "Edit zoom motion" / "Remove zoom motion" when there is one.
+- 345 tests passed locally, including real ffmpeg exports. Only `TimelineControl` drawing changed after that run; it
+  built with 0 warnings.
+
+**Open items for next session**
+1. **Bug (confirmed in code, not fixed): "Remove zoom motion"** (`MainForm.cs`, clip right-click menu) only sets the
+   duration to 0, so a clip that was unzoomed before "Add zoom motion" stays at a fixed 200%. Proposed: return to the
+   start level (`ZoomFrom`). The owner has not confirmed this.
+2. **Bug (confirmed in code, not fixed): `ClipLook.IsDefault`** (`ClipLook.cs`) ignores motion, so a clip zooming out to
+   100% with no other look change counts as default and the reset button is greyed out.
+3. A few comments in `ClipLook.cs`, `ExportPlan.cs` and `FrameExport.cs` say "zoom transition"; the name is "zoom motion".
+4. Not checked in the running app: raising `Starts at` when the duration is the whole clip, the Edit / Remove menu
+   items, and a split.
+5. Projects split mid-zoom before the fix keep their extra motions. "Remove zoom motion" on those clips clears them
+   (subject to item 1).
+6. Ideas offered, not agreed: drag the timeline block to set the timing; a moving pan.
+7. PR #39 awaits CI, the owner's review and merge.
+
+**Before merging other open PRs:** the 2026-12-06 notes are only in PR #38 (not merged), and this branch does not have
+them. #38 and the draft PRs #32, #33, #35 and #37 use decision numbers D49-D52, so D49 now means two different things:
+renumber theirs when merging. Expect a conflict at the top of this file and at the end of `DECISIONS.md`.
 
 ### 2026-12-05: export size estimate + reliable Cancel (D47, D48), branch `feature/export-size-estimate`
 Done (PR open, not yet verified in the UI):

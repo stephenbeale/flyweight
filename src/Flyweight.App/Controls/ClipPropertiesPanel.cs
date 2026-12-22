@@ -15,7 +15,7 @@ public sealed class ClipPropertiesPanel : PropertySheet
 {
     static readonly Color Fg = Theme.Text;
 
-    readonly PropertyGroup _heading, _pictureGroup, _cropGroup;
+    readonly PropertyGroup _heading, _pictureGroup, _motionGroup, _cropGroup;
     readonly Label _name = new() { ForeColor = Fg, AutoSize = true, Margin = new Padding(0, 2, 0, 4) }; // wraps "Changes apply to all…"
     readonly Slider _volume = new(0, (int)(TimelineOps.MaxClipVolume * 100), "%");
     readonly Theme.ToggleSwitch _muted = new() { Text = "Muted", Tip = "Mute (Shift+M)" };
@@ -34,6 +34,16 @@ public sealed class ClipPropertiesPanel : PropertySheet
     {
         ForeColor = Color.Gray, AutoSize = true, Margin = new Padding(0, 4, 0, 2),
         Text = "Crop cuts edges off (the rest is fitted to the frame); zoom magnifies. Both work on the original footage, so 4K clips stay sharp. Annotations aren't zoomed.",
+    };
+    // Zoom motion: from Start zoom to End zoom (the clip's Zoom, the same value as the Picture card's Zoom).
+    readonly Slider _zoomFrom = new(100, (int)(ClipLook.MaxZoom * 100), "%");
+    readonly Slider _zoomTo = new(100, (int)(ClipLook.MaxZoom * 100), "%");
+    readonly NumericUpDown _zoomAt = Seconds(), _zoomFor = Seconds();
+    readonly Label _motionNote = new()
+    {
+        ForeColor = Color.Gray, AutoSize = true, Margin = new Padding(0, 4, 0, 2),
+        Text = "Starts at Start zoom, then zooms smoothly to End zoom over Duration, starting at Starts at (seconds into the clip). " +
+               "The block on the timeline shows when it moves. Duration 0 = no motion. Left / right and Up / down above set where it zooms to.",
     };
     readonly SpeedBox _speed = new();
     readonly List<Control> _speedControls = [];
@@ -85,6 +95,14 @@ public sealed class ClipPropertiesPanel : PropertySheet
         Row("Brightness", _brightness);
         Row("Contrast", _contrast);
         Span(_resetLook);
+        _motionGroup = Group("Zoom motion");
+        Row("Start zoom", _zoomFrom);
+        Row("End zoom", _zoomTo);
+        Row("Starts at (s)", _zoomAt);
+        Row("Duration (s)", _zoomFor);
+        Span(_motionNote);
+        new ToolTip().SetToolTip(_zoomAt, "Seconds into the clip when the zoom starts moving. A late start shortens the zoom to fit the clip.");
+        new ToolTip().SetToolTip(_zoomFor, "How long the zoom takes, in seconds: at most the whole clip (it starts earlier if it has to). 0 = no motion.");
         _cropGroup = Group("Crop");
         Row("Left", _cropL);
         Row("Right", _cropR);
@@ -95,6 +113,10 @@ public sealed class ClipPropertiesPanel : PropertySheet
         void Look(Slider s, LookSetting which, double scale) =>
             s.Changed += (v, phase) => { if (!_loading) LookChanged?.Invoke(which, v / scale, phase); };
         Look(_zoom, LookSetting.Zoom, 100);
+        Look(_zoomTo, LookSetting.Zoom, 100);
+        Look(_zoomFrom, LookSetting.ZoomFrom, 100);
+        _zoomAt.ValueChanged += (_, _) => { if (!_loading) LookChanged?.Invoke(LookSetting.ZoomStartsAt, (double)_zoomAt.Value, StyleEditPhase.Single); };
+        _zoomFor.ValueChanged += (_, _) => { if (!_loading) LookChanged?.Invoke(LookSetting.ZoomSeconds, (double)_zoomFor.Value, StyleEditPhase.Single); };
         Look(_panX, LookSetting.PanX, 100);
         Look(_panY, LookSetting.PanY, 100);
         Look(_brightness, LookSetting.Brightness, 100);
@@ -124,6 +146,15 @@ public sealed class ClipPropertiesPanel : PropertySheet
             if (still)
                 _length.Value = Math.Clamp((decimal)Math.Round(c.Duration.TotalSeconds, 1), _length.Minimum, _length.Maximum);
             _zoom.SetValue((int)Math.Round(c.Zoom * 100));
+            _zoomTo.SetValue((int)Math.Round(c.Zoom * 100));
+            _zoomFrom.SetValue((int)Math.Round(c.ZoomFrom * 100));
+            // The boxes show what will actually play. Either can be set to anything in the clip: the other gives way.
+            var (mStart, mLength) = ClipLook.Motion(c, c.Duration);
+            decimal clipSecs = Math.Max(0.1m, Math.Round((decimal)c.Duration.TotalSeconds, 1));
+            _zoomFor.Maximum = clipSecs;
+            _zoomAt.Maximum = Math.Max(0, clipSecs - (decimal)TimelineOps.MinZoomMotion);
+            _zoomAt.Value = Math.Clamp(Math.Round((decimal)mStart, 1), 0, _zoomAt.Maximum);
+            _zoomFor.Value = Math.Clamp(Math.Round((decimal)mLength, 1), 0, clipSecs);
             _panX.SetValue((int)Math.Round(c.PanX * 100));
             _panY.SetValue((int)Math.Round(c.PanY * 100));
             _brightness.SetValue((int)Math.Round(c.Brightness * 100));
@@ -133,7 +164,7 @@ public sealed class ClipPropertiesPanel : PropertySheet
             _cropT.SetValue((int)Math.Round(c.CropTop * 100));
             _cropB.SetValue((int)Math.Round(c.CropBottom * 100));
             bool zoomed = ClipLook.IsZoomed(c);
-            _panX.Enabled = _panY.Enabled = zoomed; // nothing to pan at 100%
+            _panX.Enabled = _panY.Enabled = zoomed || ClipLook.IsZoomedAnywhere(c); // nothing to pan at 100%
             _resetLook.Enabled = !ClipLook.IsDefault(c);
         }
         finally { _loading = false; }
@@ -174,7 +205,20 @@ public sealed class ClipPropertiesPanel : PropertySheet
             "It plays over the clips' own sound: turn clips down or mute them (Shift+M) to hear only this.");
     }
 
-    void SetPictureVisible(bool on) => _pictureGroup.Visible = _cropGroup.Visible = on;
+    /// <summary>Open the Zoom motion card and scroll to it (from the clip's right-click menu).</summary>
+    public void RevealZoomMotion()
+    {
+        Reveal(_motionGroup);
+        _zoomAt.Focus();
+    }
+
+    void SetPictureVisible(bool on) => _pictureGroup.Visible = _motionGroup.Visible = _cropGroup.Visible = on;
+
+    static NumericUpDown Seconds() => new()
+    {
+        Minimum = 0, Maximum = 10, DecimalPlaces = 1, Increment = 0.5m,
+        BackColor = Color.FromArgb(46, 46, 54), ForeColor = Fg, BorderStyle = BorderStyle.FixedSingle, Width = 80,
+    };
 
     void Show(string heading, SourceMedia? media, double volume, bool muted, bool hasAudio, string note)
     {
@@ -194,4 +238,4 @@ public sealed class ClipPropertiesPanel : PropertySheet
     }
 }
 
-public enum LookSetting { Zoom, PanX, PanY, Brightness, Contrast, CropLeft, CropTop, CropRight, CropBottom }
+public enum LookSetting { Zoom, PanX, PanY, Brightness, Contrast, CropLeft, CropTop, CropRight, CropBottom, ZoomFrom, ZoomStartsAt, ZoomSeconds }

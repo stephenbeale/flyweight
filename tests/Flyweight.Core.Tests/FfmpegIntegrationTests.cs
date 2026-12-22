@@ -256,6 +256,42 @@ public sealed class FfmpegIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task Zoom_motion_exports_frame_by_frame_and_save_frame_matches_mid_zoom()
+    {
+        if (!FfmpegAvailable()) return;
+        // Left half green, right half blue, 4 s.
+        var main = Path.Combine(_dir, "motion.mp4");
+        await FfmpegRunner.RunFfmpegAsync([
+            "-f", "lavfi", "-i", "color=c=green:s=1280x720:r=30:d=4,drawbox=x=640:y=0:w=640:h=720:color=blue:t=fill",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", main,
+        ]);
+        var p = new Project();
+        var clip = TimelineOps.Append(p, await MediaProbe.ProbeAsync(main));
+        TimelineOps.SetClipZoom(p, clip.Id, 2);                      // end level: 2×…
+        TimelineOps.SetClipPan(p, clip.Id, 1, 0.5);                  // …on the right half (all blue)
+        TimelineOps.SetClipZoomMotion(p, clip.Id, 1, 1, 2);          // from the whole frame, between 1 s and 3 s
+
+        static bool IsBlue((int R, int G, int B) c) => c.B > 200 && c.R < 60 && c.G < 60;
+        static bool IsGreen((int R, int G, int B) c) => c.G > 90 && c.R < 60 && c.B < 60;
+
+        var output = Path.Combine(_dir, "motion-out.mp4");
+        await ExportPlan.Build(p, new ExportSettings { Preset = "ultrafast", UseHardwareEncoder = false }, new Dictionary<Guid, string>(), output).RunAsync();
+        // Before: the whole frame. The green/blue edge is in the middle.
+        Assert.True(IsGreen(await Pixel(output, 0.5, 860, 540)), "before the motion: whole frame, green left of centre");
+        // At 2 s, halfway: zoom 1.5, view x from 1/3 to 1 of the canvas: the edge (0.5) lands at output x = 1920/4 = 480.
+        Assert.Equal(1.5, ClipLook.ZoomAt(clip, TimeSpan.FromSeconds(2)), 6);
+        Assert.True(IsGreen(await Pixel(output, 2, 400, 540)), "mid-zoom: green left of x=480");
+        Assert.True(IsBlue(await Pixel(output, 2, 560, 540)), "mid-zoom: blue right of x=480");
+        // After: 2× on the right half, all blue.
+        Assert.True(IsBlue(await Pixel(output, 3.5, 40, 540)), "after the motion: zoomed into the blue half");
+
+        var png = Path.Combine(_dir, "motion.png");
+        await FfmpegRunner.RunFfmpegAsync(FrameExport.BuildArgs(p, FrameExport.LocateFrame(p, TimeSpan.FromSeconds(2))!.Value, 1920, 1080, png));
+        Assert.True(IsGreen(await Pixel(png, 0, 400, 540)), "saved frame mid-zoom: same as the video");
+        Assert.True(IsBlue(await Pixel(png, 0, 560, 540)), "saved frame mid-zoom: same as the video");
+    }
+
+    [Fact]
     public async Task Cropped_clip_and_overlay_export_only_what_is_kept()
     {
         if (!FfmpegAvailable()) return;

@@ -682,8 +682,11 @@ public sealed class TimelineControl : Control
         var region2 = g.Clip;
         g.SetClip(shape, CombineMode.Intersect);
         float bx = r.X + 6, by = r.Bottom - BadgeH - 4;
+        var zoom = ZoomMotionRect(c, r);
+        if (zoom is { } zr) DrawZoomBlock(g, zr); // under the badges; its text goes after them
         foreach (var (glyph, text, colour) in ClipBadges(p, c, media))
             bx = DrawBadge(g, bx, by, glyph, text, colour) + 4;
+        if (zoom is { } zt) DrawZoomText(g, c, zt, bx);
         g.Clip = region2;
 
         bool sel = _selectedClips.Contains(c.Id);
@@ -692,6 +695,39 @@ public sealed class TimelineControl : Control
         else Theme.DrawRounded(g, Color.FromArgb(170, 255, 255, 255), 2f, r);
         Grips(g, r, TrackH, 20, sel);
     }
+
+    static readonly Color ZoomColor = Color.FromArgb(126, 87, 214);
+
+    /// <summary>
+    /// A block on the clip exactly where its zoom is moving, along the bottom. Clips without a zoom motion show
+    /// nothing, including ones held at a fixed zoom.
+    /// </summary>
+    static void DrawZoomBlock(Graphics g, RectangleF r)
+    {
+        Theme.FillRounded(g, Color.FromArgb(240, ZoomColor), r, 4);
+        Theme.DrawRounded(g, Color.FromArgb(200, 255, 255, 255), 1, r, 4);
+    }
+
+    /// <summary>The block's levels, starting clear of the badges (<paramref name="after"/>) and of the left edge of the view.</summary>
+    void DrawZoomText(Graphics g, Clip c, RectangleF r, float after)
+    {
+        float left = Math.Max(r.X + 5, Math.Max(after, 5)), room = Math.Min(r.Right, Width) - left - 3;
+        const TextFormatFlags f = TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.VerticalCenter;
+        var text = ZoomMotionText(c);
+        if (TextRenderer.MeasureText(g, text, Font, Size.Empty, f).Width > room) text = c.Zoom > c.ZoomFrom ? "+" : "−"; // too short: just in or out
+        if (room >= 8)
+            TextRenderer.DrawText(g, text, Font, Rectangle.Round(new RectangleF(left, r.Y, room, r.Height)), Color.White, f);
+    }
+
+    /// <summary>Where the zoom motion's block goes on a clip drawn at <paramref name="clip"/>; null if it has none.</summary>
+    RectangleF? ZoomMotionRect(Clip c, RectangleF clip)
+    {
+        if (c.IsGap || !ClipLook.IsAnimated(c)) return null;
+        var (start, len) = ClipLook.Motion(c, c.Duration);
+        return new RectangleF(clip.X + (float)(start * _pps), clip.Bottom - BadgeH - 4, Math.Max(4, (float)(len * _pps)), BadgeH);
+    }
+
+    static string ZoomMotionText(Clip c) => $"Zoom {c.ZoomFrom * 100:0}% → {c.Zoom * 100:0}%";
 
     // Segoe MDL2 Assets ships with Windows 10 and 11; GDI+ falls back to a default font if it's ever missing.
     static readonly Font IconFont = new("Segoe MDL2 Assets", 9f);
@@ -747,6 +783,11 @@ public sealed class TimelineControl : Control
             $"  ·  from {FormatTime(c.In, tenths: true)} in the file",
         };
         if (Math.Abs(c.Speed - 1) > 0.0005) lines.Add($"Speed {c.Speed:0.##}×");
+        if (ClipLook.IsAnimated(c))
+        {
+            var (start, len) = ClipLook.Motion(c, c.Duration);
+            lines.Add($"{ZoomMotionText(c)}, from {start:0.0}s to {start + len:0.0}s into the clip");
+        }
         if (media is { HasAudio: true })
             lines.Add(c.Muted && TimelineOps.UnlinkedSoundOf(p, c.Id).Count > 0 ? "Sound unlinked (it's on the audio track)"
                 : c.Muted ? "Muted"

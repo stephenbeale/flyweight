@@ -37,12 +37,14 @@ public class ClipLookTests
         var (p, _) = OneClip();
         var node = System.Text.Json.Nodes.JsonNode.Parse(ProjectSerializer.Serialize(p))!;
         var clipNode = node["Timeline"]![0]!.AsObject();
-        foreach (var key in new[] { "Zoom", "PanX", "PanY", "Brightness", "Contrast" }) clipNode.Remove(key);
+        foreach (var key in new[] { "Zoom", "ZoomFrom", "ZoomStartsAt", "ZoomSeconds", "PanX", "PanY", "Brightness", "Contrast" }) clipNode.Remove(key);
         var json = node.ToJsonString();
         Assert.DoesNotContain("Zoom", json);
         var loaded = ProjectSerializer.Deserialize(json).Timeline[0];
         Assert.True(ClipLook.IsDefault(loaded));
         Assert.Equal(0.5, loaded.PanX);
+        Assert.Equal((1.0, 0.0), (loaded.ZoomFrom, loaded.ZoomSeconds)); // no zoom motion
+        Assert.False(ClipLook.IsAnimated(loaded));
     }
 
     [Fact]
@@ -171,5 +173,128 @@ public class ClipLookTests
         var still = new SourceMedia { OriginalPath = "f.png", IsStill = true, Duration = SourceMedia.StillMaxDuration, Width = 1920, Height = 1080 };
         var frozen = TimelineOps.InsertFreezeFrame(p, S(2), still, S(3))!;
         Assert.Equal((2.0, 0.1, 0.9, 0.3), (frozen.Zoom, frozen.PanX, frozen.PanY, frozen.Brightness));
+    }
+
+    // ---------------- Zoom motion ----------------
+
+    [Fact]
+    public void Zoom_motion_holds_the_start_level_eases_to_the_end_level_then_holds_it()
+    {
+        var (p, c) = OneClip(); // 10 s
+        TimelineOps.SetClipZoom(p, c.Id, 3);
+        Assert.False(ClipLook.IsAnimated(c));
+        Assert.Equal(3, ClipLook.ZoomAt(c, S(0)));
+
+        TimelineOps.SetClipZoomMotion(p, c.Id, from: 1, startsAt: 2, seconds: 4);
+        Assert.True(ClipLook.IsAnimated(c));
+        Assert.Equal(1, ClipLook.ZoomAt(c, S(0)), 6);    // start level until it starts
+        Assert.Equal(1, ClipLook.ZoomAt(c, S(2)), 6);
+        Assert.True(ClipLook.ZoomAt(c, S(2.4)) < 1.1);    // eases: slow at first
+        Assert.Equal(2, ClipLook.ZoomAt(c, S(4)), 6);    // halfway in time = halfway in zoom (smoothstep is symmetric)
+        Assert.Equal(3, ClipLook.ZoomAt(c, S(6)), 6);    // end level…
+        Assert.Equal(3, ClipLook.ZoomAt(c, S(10)), 6);   // …held to the end
+        Assert.Equal(1, ClipLook.ZoomAt(c, S(-1)), 6);   // out of range is clamped
+
+        TimelineOps.SetClipZoomMotion(p, c.Id, from: 3.5, startsAt: null, seconds: null); // zoom OUT works too
+        Assert.Equal(3.25, ClipLook.ZoomAt(c, S(4)), 6);
+        Assert.True(ClipLook.IsZoomedAnywhere(c));
+    }
+
+    [Fact]
+    public void Zoom_motion_fits_inside_the_clip()
+    {
+        var (p, c) = OneClip(); // 10 s
+        TimelineOps.SetClipZoomMotion(p, c.Id, 2, 0, 5);
+        Assert.True(ClipLook.IsAnimated(c));              // 2× → the clip's Zoom (1×): a zoom out
+        TimelineOps.SetClipZoom(p, c.Id, 2);
+        Assert.False(ClipLook.IsAnimated(c));             // 2× → 2× doesn't move
+        Assert.DoesNotContain("perspective", Graph(p));
+
+        TimelineOps.SetClipZoomMotion(p, c.Id, 1, null, 99);  // longer than the clip: the whole clip
+        Assert.Equal((0.0, 10.0), ClipLook.Motion(c, c.Duration));
+        TimelineOps.SetClipZoomMotion(p, c.Id, null, 8, null); // a later start is never refused: the motion shortens
+        Assert.Equal((8.0, 2.0), ClipLook.Motion(c, c.Duration));
+        TimelineOps.SetClipZoomMotion(p, c.Id, null, null, 4); // a longer motion starts earlier
+        Assert.Equal((6.0, 4.0), ClipLook.Motion(c, c.Duration));
+        TimelineOps.SetClipZoomMotion(p, c.Id, null, 99, null); // squeezed, never removed
+        Assert.True(ClipLook.IsAnimated(c));
+        Assert.Equal(9.9, c.ZoomStartsAt, 6);
+        TimelineOps.SetClipZoomMotion(p, c.Id, double.NaN, -3, double.NaN);
+        Assert.Equal((1.0, 0.0, 0.0), (c.ZoomFrom, c.ZoomStartsAt, c.ZoomSeconds));
+    }
+
+    [Fact]
+    public void Zoom_motion_runs_in_timeline_time_and_exports_as_a_per_frame_perspective()
+    {
+        var (p, c) = OneClip();
+        TimelineOps.SetClipZoom(p, c.Id, 2);
+        TimelineOps.SetClipZoomMotion(p, c.Id, 1, 0, 10);
+        c.Speed = 2; // 5 s on the timeline: the whole-clip zoom takes 5 s
+        Assert.Equal(2, ClipLook.ZoomAt(c, S(5)), 6);
+        Assert.Equal(1.5, ClipLook.ZoomAt(c, S(2.5)), 6);
+        var g = Graph(p);
+        Assert.Contains("perspective=", g);
+        Assert.Contains(":eval=frame", g);
+        Assert.Contains("-0)/5,0,1)", g);                  // starts at 0, lasts the 5 s timeline length
+        Assert.DoesNotContain("crop=w=iw*", g);           // not the static zoom crop
+    }
+
+    [Theory]
+    [InlineData(1.0, false, 2.0, 6.0)] // before the motion: the right half has it
+    [InlineData(3.0, false, 3.0, 6.0)] // through it, most of it on the right
+    [InlineData(5.0, true, 2.0, 5.0)]  // through it, most of it on the left
+    [InlineData(8.0, true, 2.0, 6.0)]  // after it
+    public void Split_leaves_one_zoom_motion_and_no_jump_at_the_cut(double cutAt, bool onLeft, double from, double to)
+    {
+        var (p, c) = OneClip();
+        TimelineOps.SetClipZoom(p, c.Id, 3);
+        TimelineOps.SetClipZoomMotion(p, c.Id, 1, 2, 4); // 1× until 2 s, 3× from 6 s
+        var right = TimelineOps.SplitAt(p, S(cutAt))!;
+        Assert.Equal(1, ClipLook.ZoomAt(c, S(0)), 6);     // left still starts at the start level…
+        Assert.Equal(ClipLook.ZoomAt(right, S(0)), ClipLook.ZoomAt(c, c.Duration), 6); // …and meets the right half at the cut
+        Assert.Equal(3, ClipLook.ZoomAt(right, right.Duration), 6); // right ends at the end level
+        Assert.Equal((onLeft, !onLeft), (ClipLook.IsAnimated(c), ClipLook.IsAnimated(right))); // one half only
+        var (start, len) = ClipLook.Motion(onLeft ? c : right, (onLeft ? c : right).Duration);
+        double offset = onLeft ? 0 : cutAt;
+        Assert.Equal((from, to), (Math.Round(offset + start, 6), Math.Round(offset + start + len, 6)));
+
+        TimelineOps.ResetClipLook(p, right.Id);
+        Assert.Equal((1.0, 1.0, 0.0), (right.Zoom, right.ZoomFrom, right.ZoomSeconds));
+    }
+
+    [Fact]
+    public void Zoom_motion_only_touches_its_own_clip_even_from_the_same_file()
+    {
+        var (p, c) = OneClip();
+        var other = TimelineOps.Append(p, p.Media[0]);
+        TimelineOps.AddZoomMotion(p, c.Id, S(9)); // too near the end for 2 s: starts earlier
+        Assert.Equal((1.0, 2.0, 8.0, 2.0), (c.ZoomFrom, c.Zoom, c.ZoomStartsAt, c.ZoomSeconds));
+        Assert.True(ClipLook.IsDefault(other));
+        Assert.False(ClipLook.IsAnimated(other));
+    }
+
+    [Fact]
+    public void Freeze_frame_mid_motion_holds_that_moments_zoom()
+    {
+        var (p, c) = OneClip();
+        TimelineOps.SetClipZoom(p, c.Id, 3);
+        TimelineOps.SetClipZoomMotion(p, c.Id, 1, 0, 2);
+        var still = new SourceMedia { OriginalPath = "f.png", IsStill = true, Duration = SourceMedia.StillMaxDuration, Width = 1920, Height = 1080 };
+        var frozen = TimelineOps.InsertFreezeFrame(p, S(1), still, S(3))!;
+        Assert.Equal(2, frozen.Zoom, 6);
+        Assert.False(ClipLook.IsAnimated(frozen));
+        // The zoom pauses for the freeze: up to 2× before it, on from 2× after it.
+        Assert.Equal(2, ClipLook.ZoomAt(c, c.Duration), 6);
+        var after = p.Timeline[2];
+        Assert.Equal((2.0, 3.0), (Math.Round(ClipLook.ZoomAt(after, S(0)), 6), ClipLook.ZoomAt(after, S(1))));
+    }
+
+    [Fact]
+    public void Zoom_motion_survives_save_and_load()
+    {
+        var (p, c) = OneClip();
+        TimelineOps.SetClipZoomMotion(p, c.Id, 1.5, 1.25, 3);
+        var back = ProjectSerializer.Deserialize(ProjectSerializer.Serialize(p)).Timeline[0];
+        Assert.Equal((1.5, 1.25, 3.0), (back.ZoomFrom, back.ZoomStartsAt, back.ZoomSeconds));
     }
 }

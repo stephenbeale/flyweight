@@ -28,7 +28,9 @@ public static class FrameExport
         else
         {
             var media = p.FindMedia(clip.SourceId) ?? throw new InvalidOperationException("The clip's media is missing.");
-            var fit = ClipLook.FrameFilter(p, clip, media, width, height, "bf");
+            // Mid zoom transition: the zoom at this moment (the export animates the same curve).
+            var look = ClipLook.AtMoment(clip, TimelineTimeOf(hit) - hit.ClipStart);
+            var fit = ClipLook.FrameFilter(p, look, media, width, height, "bf");
             if (!media.IsStill) args.AddRange(["-ss", Sec(hit.SourceTime)]); // input seek: fast, and exact when decoding
             args.AddRange(["-i", media.OriginalPath]);
             baseChain = $"{ClipLook.MaskFilter(clip)}{fit},{ClipLook.ToneFilter(clip)}".TrimEnd(',');

@@ -49,6 +49,15 @@ public abstract class PropertySheet : UserControl
     /// <summary>A full-width control (note, button, name) in the current group.</summary>
     protected void Span(Control c) => _current!.AddSpan(c);
 
+    /// <summary>Open a group and scroll it into view, e.g. when a menu item leads to it.</summary>
+    protected void Reveal(PropertyGroup g)
+    {
+        g.Expanded = true;
+        PerformLayout();
+        // Its header at the top of the panel. (Reading AutoScrollPosition gives negatives, setting takes positives.)
+        AutoScrollPosition = new Point(0, g.Top - AutoScrollPosition.Y - LogicalToDeviceUnits(Pad));
+    }
+
     /// <summary>Remove every group (the annotation panel rebuilds when the shape kind changes).</summary>
     protected void ClearGroups()
     {
