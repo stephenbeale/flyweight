@@ -19,7 +19,12 @@ namespace Flyweight.App.Controls;
 /// </summary>
 public sealed class TimelineControl : Control
 {
-    const int RulerH = 24, TrackH = 64, LaneGap = 8, LaneH = 18, LaneSpacing = 3, EdgeGrab = 7;
+    const int TrackH = 64, LaneGap = 8, LaneSpacing = 3, EdgeGrab = 7;
+
+    // Anything with text in it follows the font, so Windows display scaling doesn't cut the text off.
+    int RulerH => Math.Max(24, Font.Height + 9);
+    int LaneH => Math.Max(18, Font.Height + 3);
+    int LabelH => Font.Height + 3;
     const int AudioGap = 6;
 
     /// <summary>Scales with Windows display scaling, like the text in the other lanes.</summary>
@@ -46,7 +51,8 @@ public sealed class TimelineControl : Control
     int OverlayBlockH => OverlayRows() * (OverlayRowH + LaneSpacing);
 
     /// <summary>Smallest an annotation lane gets squeezed to (its label is hidden below <see cref="LabelMinLaneH"/>).</summary>
-    const int MinLaneH = 10, LabelMinLaneH = 14;
+    const int MinLaneH = 10;
+    int LabelMinLaneH => Font.Height - 1;
 
     int LaneCount() => AnnotationBars().Select(b => b.Lane + 1).DefaultIfEmpty(0).Max();
 
@@ -544,7 +550,7 @@ public sealed class TimelineControl : Control
             var gapFrom = X(TimelineOps.EndWithout(p, _dragId));
             if (ghost.X - gapFrom > 30)
                 TextRenderer.DrawText(g, $"gap {(dropAt - TimelineOps.EndWithout(p, _dragId)).TotalSeconds:0.0}s", Font,
-                    Rectangle.Round(new RectangleF(gapFrom, TrackTop + TrackH / 2 - 9, ghost.X - gapFrom, 18)), Color.Silver,
+                    Rectangle.Round(new RectangleF(gapFrom, TrackTop + (TrackH - LabelH) / 2, ghost.X - gapFrom, LabelH)), Color.Silver,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         }
         else if (_drag == Drag.ClipBody && _dragMoved && _dropIndex >= 0)
@@ -591,7 +597,7 @@ public sealed class TimelineControl : Control
         using (var line = new Pen(Color.FromArgb(sel ? 220 : 120, MarkerColor), sel ? 2 : 1) { DashStyle = DashStyle.Dot })
             g.DrawLine(line, x, RulerH, x, TrackTop + TrackH);
         var flag = MarkerFlag(m, t);
-        using (var b = new SolidBrush(sel ? MarkerColor : Color.FromArgb(225, MarkerColor)))
+        using (var b = new SolidBrush(sel ? MarkerColor : Color.FromArgb(230, 177, 4)))
             g.FillRectangle(b, flag);
         if (sel)
             using (var pen = new Pen(Color.White, 1.5f)) g.DrawRectangle(pen, flag.X, flag.Y, flag.Width, flag.Height);
@@ -765,7 +771,7 @@ public sealed class TimelineControl : Control
             using var shape = Theme.Rounded(r);
             g.DrawPath(pen, shape);
         }
-        TextRenderer.DrawText(g, $"Gap  ·  {c.Duration.TotalSeconds:0.0}s", Font, Rectangle.Round(new RectangleF(r.X + 6, r.Y + 4, r.Width - 12, 18)),
+        TextRenderer.DrawText(g, $"Gap  ·  {c.Duration.TotalSeconds:0.0}s", Font, Rectangle.Round(new RectangleF(r.X + 6, r.Y + 4, r.Width - 12, LabelH)),
             Color.FromArgb(170, 170, 180), TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         Grips(g, r, TrackH, 20, sel);
     }
