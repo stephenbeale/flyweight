@@ -536,6 +536,24 @@ public sealed class MainForm : Form
         if (_preview.IsEditingText || FocusedControl() is TextBoxBase or UpDownBase or ComboBox)
             return base.ProcessCmdKey(ref msg, keyData);
 
+        // With an arrow, box or text selected, the arrow keys nudge it 1 px (Shift: 10 px) instead of moving the
+        // playhead, which slid it out of view as if it had gone (owner, 2026-11-28).
+        if (_preview.SelectedAnnotationId is { } annoId && _session.Project.FindAnnotation(annoId) is not null)
+        {
+            int step = (keyData & Keys.Shift) != 0 ? 10 : 1;
+            (int dx, int dy)? nudge = (keyData & ~Keys.Shift) switch
+            {
+                Keys.Left => (-step, 0), Keys.Right => (step, 0), Keys.Up => (0, -step), Keys.Down => (0, step), _ => null,
+            };
+            if (nudge is { } n && (keyData & (Keys.Control | Keys.Alt)) == 0)
+            {
+                _engine.Pause();
+                _session.Execute(p => TimelineOps.NudgeAnnotation(p, annoId, n.dx, n.dy));
+                _preview.Invalidate();
+                return true;
+            }
+        }
+
         switch (keyData)
         {
             case Keys.Space: _engine.TogglePlay(); return true;
