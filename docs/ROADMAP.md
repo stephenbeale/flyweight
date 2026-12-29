@@ -1,6 +1,44 @@
 # Roadmap & status
 
-_Last updated: 2026-12-05 (export size estimate + Cancel fix, PR open)_
+_Last updated: 2026-12-29 (session close: plans to sell Flyweight, PRs #40 and #41 open)_
+
+### 2026-12-29 session close: selling Flyweight, timeline label fix (#40), website (#41)
+**Owner decisions:** sell Flyweight for a one-off lifetime payment with a 28-day trial, on its own business domain;
+keep the name Flyweight.
+
+**Recommendations, NOT yet decided:**
+1. Market it as "Flyweight Video Editor", on a matching domain (none bought yet).
+2. Cloudflare Pages + R2 for hosting; Polar for payments and licence keys; price about $39.
+3. Name clash to weigh: getflyweight.com is a free Windows video compressor also called Flyweight. Trademark
+   registers have not been checked.
+4. Lemon Squeezy is not an option: closed to sign-ups, shutting down 2027-03-31.
+
+**Done:**
+- **Trial and licence:** built on a LOCAL-ONLY branch, deliberately not pushed (this repo is public and MIT, and where
+  licensing code should live is undecided). It exists only on the owner's machine, with no remote backup. Only video
+  export stops after the trial, and it stays off until a Polar organisation id and checkout link are configured (the
+  Polar licence-key benefit needs "Limit Activations" on). Checked in the real app against a stand-in server, never
+  against Polar. 354 tests passed (334 + 20 ffmpeg integration); after a final wording-only change to two messages,
+  only the licence tests were rerun (passed).
+- **#40 `fix/timeline-label-clipping` (open):** display scaling no longer cuts off timeline text.
+- **#41 `feature/website` (open):** `site/` with a download page and a help page, static, no build step.
+  **Do not publish** until a release includes the trial and a way to buy (0.4.0 has neither). Links, version, sizes and
+  checksums are pinned to v0.4.0-preview: update them together each release. Links point to GitHub, so they break if
+  the repo goes private.
+
+**Next steps:**
+1. Owner decides where the code lives. Recommended: a private repo and a commercial licence for future versions,
+   moving downloads first. Versions already released stay MIT.
+2. Owner sets up Polar and supplies the organisation id and checkout link; then connect it and test in Polar's sandbox.
+3. Owner reviews #40, then #41.
+4. Owner gives website design/wording feedback and sets a price.
+
+**Also outstanding:** trademark check and domain purchase; Microsoft's code signing service needs a UK organisation;
+get advice on ffmpeg's GPL and H.264 patent licensing; consider removing the "Buy Steve a coffee" button from the
+export-done screen of a paid app; README still says Flyweight is free.
+
+**Decision numbers to fix at merge time:** D49 is used by both #39 and #31, and D50 by both #32 and the local licence
+branch.
 
 ### 2026-12-05: export size estimate + reliable Cancel (D47, D48), branch `feature/export-size-estimate`
 Done (PR open, not yet verified in the UI):
