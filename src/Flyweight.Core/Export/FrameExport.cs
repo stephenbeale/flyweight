@@ -89,7 +89,10 @@ public static class FrameExport
     public static string DefaultVideoPath(Project p, string? projectFilePath)
     {
         var main = MainVideo(p);
-        var folder = main?.DirectoryName ?? Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
+        // A saved project's video goes in the project's folder, with its Thumbnails and Freeze frames (owner,
+        // 2026-11-28). Unsaved: beside the main footage, as before.
+        var folder = !string.IsNullOrEmpty(projectFilePath) ? Model.ProjectFolders.ProjectDirectory(projectFilePath)
+                   : main?.DirectoryName ?? Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
         var name = !string.IsNullOrEmpty(projectFilePath) ? Path.GetFileNameWithoutExtension(projectFilePath)
                  : main is not null ? Path.GetFileNameWithoutExtension(main.Name) + " - edit"
                  : "My video";

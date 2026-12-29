@@ -272,6 +272,23 @@ public sealed class OverlayLanePlayer : IDisposable
         }
     }
 
+    /// <summary>
+    /// Zoomed-out preview: outlines of the overlays showing now, drawn unclipped so the parts hanging off the frame
+    /// show, plus the selected one's grips (which may be outside the frame).
+    /// </summary>
+    public void DrawOutlines(Graphics g, RectangleF canvas, Project p, TimeSpan position, Guid? selectedId)
+    {
+        foreach (var o in TimelineOps.OverlaysAt(p, position))
+        {
+            if (p.FindMedia(o.SourceId) is not { IsAudioOnly: false } media) continue;
+            var dest = Dest(canvas, o, media);
+            bool sel = o.Id == selectedId;
+            using var pen = new Pen(sel ? Color.FromArgb(0, 170, 255) : Color.FromArgb(140, 255, 255, 255), sel ? 2f : 1f) { DashStyle = DashStyle.Dash };
+            g.DrawRectangle(pen, dest.X, dest.Y, dest.Width, dest.Height);
+            if (sel) DrawGrips(g, dest);
+        }
+    }
+
     /// <summary>The latest frame as a UI-owned bitmap: a quick copy under the lock, so the decoder never waits for a draw.</summary>
     static unsafe Bitmap? Snapshot(Layer layer)
     {

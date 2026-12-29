@@ -110,7 +110,7 @@ public sealed class ExportSafetyTests : IDisposable
     // ---------------- B: default folders ----------------
 
     [Fact]
-    public void Video_export_defaults_next_to_the_largest_video()
+    public void Video_export_defaults_to_the_project_folder_else_next_to_the_largest_video()
     {
         var small = Directory.CreateDirectory(Path.Combine(_dir, "small")).FullName;
         var big = Directory.CreateDirectory(Path.Combine(_dir, "big")).FullName;
@@ -124,7 +124,9 @@ public sealed class ExportSafetyTests : IDisposable
         p.Media.Add(new SourceMedia { OriginalPath = Path.Combine(_dir, "huge.png"), IsStill = true }); // images don't count
 
         Assert.Equal(Path.Combine(big, "Holiday - edit.mp4"), FrameExport.DefaultVideoPath(p, null));
-        Assert.Equal(Path.Combine(big, "Trip.mp4"), FrameExport.DefaultVideoPath(p, Path.Combine(_dir, "projects", "Trip.flyweight")));
+        // Saved project: into the project's own folder, named after it.
+        Assert.Equal(Path.Combine(_dir, "projects", "Trip", "Trip.mp4"),
+            FrameExport.DefaultVideoPath(p, ProjectFolders.NewProjectPath(Path.Combine(_dir, "projects"), "Trip")));
 
         var empty = FrameExport.DefaultVideoPath(new Project(), null);
         Assert.Equal("My video.mp4", Path.GetFileName(empty));
